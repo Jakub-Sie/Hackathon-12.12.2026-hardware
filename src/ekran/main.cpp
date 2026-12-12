@@ -185,6 +185,20 @@ int pOpJest[MAKS_OPASEK] = {-1, -1}, pOpWaga[MAKS_OPASEK] = {999, 999};
 unsigned long pOpKroki[MAKS_OPASEK] = {~0UL, ~0UL};
 int pOpBez[MAKS_OPASEK] = {-1, -1}, pOpAkt[MAKS_OPASEK] = {-1, -1};
 
+// Nakładka TFT na UNO R4 czasem gubi stan (zakłócenia od modułu Wi-Fi): program działa, a obraz stoi.
+// Dlatego co ODNOW_EKRAN_MS inicjujemy wyświetlacz od nowa i rysujemy wszystko jeszcze raz.
+const unsigned long ODNOW_EKRAN_MS = 10000;
+void odnowEkran() {
+  tft.begin(idUzyte);
+  tft.setRotation(1);
+  rysujStale();
+  pStan[0] = 0; pStacja = -1; pTemp = -2000; pWilg = -2; pOkno = -1; pWagaP = 999; pGwar = -1; pWagaG = 999;
+  strcpy(pPowod, "?");
+  for (int i = 0; i < MAKS_OPASEK; i++) {
+    pOpJest[i] = -1; pOpWaga[i] = 999; pOpKroki[i] = ~0UL; pOpBez[i] = -1; pOpAkt[i] = -1;
+  }
+}
+
 void odswiez() {
   char s[40];
   bool jest = aktywna(stacja.czas);
@@ -286,13 +300,6 @@ void setup() {
 #if ODBIOR_PRZEWODEM
   Serial1.begin(9600);                 // D0 (RX): ta sama prędkość co przewód stacji Nano
 #endif
-  uint16_t id = tft.readID();
-  idOdczytane = id;
-  if (id == 0xD3D3 || id == 0xFFFF || id == 0x0000) id = 0x9341;
-  idUzyte = id;
-  tft.begin(id);
-  tft.setRotation(1);
-  rysujStale();
 
   // Stary firmware modułu radiowego UNO R4 miał błędy w obsłudze UDP: warto mieć najnowszy
   // (Arduino IDE: Narzędzia -> Firmware Updater).
@@ -303,13 +310,18 @@ void setup() {
 
   if (WiFi.beginAP(WIFI_SSID, WIFI_PASS, WIFI_KANAL) != WL_AP_LISTENING) {
     Serial.println("Nie udalo sie uruchomic sieci Wi-Fi");
-    tft.setTextSize(1);
-    tft.setTextColor(TFT_RED, TFT_NAVY);
-    tft.setCursor(200, 8);
-    tft.print("BLAD SIECI Wi-Fi");
     while (true) delay(1000);
   }
   udp.begin(UDP_PORT);
+  // Ekran dopiero PO starcie Wi-Fi: start modułu radiowego psuł sterowanie nakładką TFT
+  // (zostawało tylko to, co narysowano wcześniej).
+  uint16_t id = tft.readID();
+  idOdczytane = id;
+  if (id == 0xD3D3 || id == 0xFFFF || id == 0x0000) id = 0x9341;
+  idUzyte = id;
+  tft.begin(id);
+  tft.setRotation(1);
+  rysujStale();
   if (!WDT.begin(WATCHDOG_MS)) Serial.println("Watchdog nie wystartowal!");
   Serial.print("Ekran gotowy. Siec: "); Serial.print(WIFI_SSID);
   Serial.print("  IP: "); Serial.println(WiFi.localIP());
@@ -335,6 +347,8 @@ void loop() {
   }
   static unsigned long tEkran = 0;
   odbierz();
+  static unsigned long tOdnow = 0;
+  if (millis() - tOdnow > ODNOW_EKRAN_MS) { tOdnow = millis(); odnowEkran(); WDT.refresh(); }
   if (millis() - tEkran > 250) { tEkran = millis(); odswiez(); }
 #if DIAG
   static unsigned long tDiag = 0;      // diagnostyka: co ekran widzi z sieci
