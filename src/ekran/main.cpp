@@ -1,0 +1,252 @@
+// ===================================================================
+//  SYSTEM RÓWNOWAGI KLASY – EKRAN (UNO R4 WiFi + nakładka TFT 2,4" ILI9340/9341)
+//  - tworzy sieć Wi-Fi WIFI_SSID (config.h), stacja ESP32-S3 łączy się do niej
+//  - odbiera linie ze stacji przez UDP (stacja ESP32-S3) albo przewodem na D0 (stacja Nano 33 BLE):
+//      S,temp×10,wilgotnosc,gwar%×10,wagaPowietrze,wagaGwar,okno(0/1),powod
+//      O,id,waga,aktywnosc%,bezruch_s,kroki,kroki_na_min,dystans_cm
+//  - pokazuje wszystko na ekranie (odświeża tylko to, co się zmieniło)
+//  Wgranie: pio run -e uno_r4_ekran -t upload
+//  Biblioteka ekranu: lib/MCUFRIEND_kbv (kopia z dopisaną obsługą UNO R4).
+// ===================================================================
+#include <Arduino.h>
+#include <WiFiS3.h>
+#include <Adafruit_GFX.h>
+#include <MCUFRIEND_kbv.h>
+#include "config.h"
+
+MCUFRIEND_kbv tft;
+WiFiUDP udp;
+
+const unsigned long TIMEOUT_MS = 5000;   // po tylu ms bez danych: "brak"
+const int MAKS_OPASEK = 2;
+
+// ----------------------------- DANE --------------------------------
+struct Stacja {
+  int temp10 = -999, wilg = -1, gwar10 = 0, wagaP = 0, wagaG = 0, okno = 0;
+  char powod[12] = "";
+  unsigned long czas = 0;
+} stacja;
+
+struct Opaska {
+  int id = 0, waga = 0, akt = 0, bezruch = 0, kadencja = 0;
+  unsigned long kroki = 0, dystansCm = 0, czas = 0;
+} opaski[MAKS_OPASEK];
+
+bool aktywna(unsigned long czas) { return czas && millis() - czas < TIMEOUT_MS; }
+
+// ----------------------------- ODBIÓR ------------------------------
+void przetworzLinie(char *linia) {
+  if (linia[0] == 'S') {
+    Stacja s;
+    char powod[12] = "";
+    if (sscanf(linia, "S,%d,%d,%d,%d,%d,%d,%11s", &s.temp10, &s.wilg, &s.gwar10, &s.wagaP,
+               &s.wagaG, &s.okno, powod) >= 6) {
+      strncpy(s.powod, powod, sizeof(s.powod) - 1);
+      s.czas = millis();
+      stacja = s;
+    }
+  } else if (linia[0] == 'O') {
+    Opaska o;
+    if (sscanf(linia, "O,%d,%d,%d,%d,%lu,%d,%lu", &o.id, &o.waga, &o.akt, &o.bezruch, &o.kroki,
+               &o.kadencja, &o.dystansCm) == 7 && o.id > 0) {   // id 0 = pusty pakiet tuż po połączeniu
+      o.czas = millis();
+      int slot = -1;
+      for (int i = 0; i < MAKS_OPASEK; i++) if (opaski[i].id == o.id) slot = i;
+      if (slot < 0) for (int i = 0; i < MAKS_OPASEK; i++)
+        if (!aktywna(opaski[i].czas)) { slot = i; break; }
+      if (slot >= 0) opaski[slot] = o;
+    }
+  }
+}
+
+// Te same linie mogą przyjść przewodem: stacja Nano 33 BLE, jej TX -> D0 (Serial1) w UNO R4.
+void odbierzPrzewod() {
+  static char buf[128];
+  static int len = 0;
+  while (Serial1.available()) {
+    char c = Serial1.read();
+    if (c == '\r') continue;
+    if (c == '\n') {
+      buf[len] = 0;
+      if (len > 0) { Serial.println(buf); przetworzLinie(buf); }
+      len = 0;
+    } else if (len < (int)sizeof(buf) - 1) {
+      buf[len++] = c;
+    } else {
+      len = 0;                         // za długa linia: śmieci na przewodzie, zaczynamy od nowa
+    }
+  }
+}
+
+void odbierz() {
+  odbierzPrzewod();
+  int n;
+  while ((n = udp.parsePacket()) > 0) {
+    char buf[128];
+    int len = udp.read(buf, sizeof(buf) - 1);
+    if (len <= 0) continue;
+    buf[len] = 0;
+    Serial.println(buf);
+    przetworzLinie(buf);
+  }
+}
+
+// ----------------------------- RYSOWANIE ---------------------------
+// Układ 320×240 (poziomo). Tekst rozmiar 2 = 12×16 px na znak.
+const int Y_NAGLOWEK = 0, Y_POW = 32, Y_GWAR = 104, Y_RUCH = 148;
+const int PASEK_X = 50, PASEK_W = 220, PASEK_H = 12;
+const uint16_t KOLOR_TLA = TFT_BLACK, KOLOR_TYTULU = TFT_CYAN;
+
+void tekst(int x, int y, const char *s, uint16_t kolor, uint8_t rozmiar = 2) {
+  tft.setTextSize(rozmiar);
+  tft.setTextColor(kolor, KOLOR_TLA);   // z tłem: nadpisuje stary tekst bez migania
+  tft.setCursor(x, y);
+  tft.print(s);
+}
+
+uint16_t kolorWagi(int w) {
+  int a = abs(w);
+  return a < 34 ? TFT_GREEN : a < 67 ? TFT_YELLOW : TFT_RED;
+}
+
+// Pasek "wagi": -100 (lewo) ... 0 (środek, złoty środek) ... +100 (prawo)
+void pasek(int y, int waga, bool jest, const char *lewo, const char *prawo) {
+  tekst(0, y + 2, lewo, TFT_LIGHTGREY, 1);
+  tekst(PASEK_X + PASEK_W + 6, y + 2, prawo, TFT_LIGHTGREY, 1);
+  int srodek = PASEK_X + PASEK_W / 2;
+  tft.fillRect(PASEK_X, y, PASEK_W, PASEK_H, TFT_DARKGREY);
+  if (jest) {
+    int dl = constrain(waga, -100, 100) * (PASEK_W / 2) / 100;
+    if (dl > 0) tft.fillRect(srodek, y, dl, PASEK_H, kolorWagi(waga));
+    else if (dl < 0) tft.fillRect(srodek + dl, y, -dl, PASEK_H, kolorWagi(waga));
+  }
+  tft.drawFastVLine(srodek, y - 2, PASEK_H + 4, TFT_WHITE);
+}
+
+void rysujStale() {
+  tft.fillScreen(KOLOR_TLA);
+  tft.fillRect(0, Y_NAGLOWEK, 320, 26, TFT_NAVY);
+  tft.setTextSize(2);
+  tft.setTextColor(TFT_WHITE, TFT_NAVY);
+  tft.setCursor(6, 5);
+  tft.print("Rownowaga Klasy");
+  tekst(0, Y_POW, "POWIETRZE", KOLOR_TYTULU);
+  tekst(0, Y_GWAR, "GWAR", KOLOR_TYTULU);
+  tekst(0, Y_RUCH, "RUCH", KOLOR_TYTULU);
+}
+
+// Zapamiętane stany, żeby rysować tylko zmiany.
+int pStacja = -1, pTemp = -2000, pWilg = -2, pOkno = -1, pWagaP = 999, pGwar = -1, pWagaG = 999;
+char pPowod[12] = "?";
+int pOpJest[MAKS_OPASEK] = {-1, -1}, pOpWaga[MAKS_OPASEK] = {999, 999};
+unsigned long pOpKroki[MAKS_OPASEK] = {~0UL, ~0UL};
+int pOpBez[MAKS_OPASEK] = {-1, -1}, pOpAkt[MAKS_OPASEK] = {-1, -1};
+
+void odswiez() {
+  char s[40];
+  bool jest = aktywna(stacja.czas);
+
+  if (jest != pStacja) {
+    pStacja = jest;
+    tft.setTextSize(2);
+    tft.setTextColor(jest ? TFT_GREEN : TFT_RED, TFT_NAVY);
+    tft.setCursor(200, 5);
+    tft.print(jest ? "stacja OK " : "brak stac.");
+    pTemp = -2000; pWilg = -2; pOkno = -1; pWagaP = 999; pGwar = -1; pWagaG = 999;   // przerysuj
+  }
+
+  // --- POWIETRZE ---
+  if (stacja.temp10 != pTemp || stacja.wilg != pWilg) {
+    pTemp = stacja.temp10; pWilg = stacja.wilg;
+    if (!jest || pTemp == -999) snprintf(s, sizeof(s), "  --.- C  --%% ");
+    else snprintf(s, sizeof(s), "%3d.%d C  %2d%% ", pTemp / 10, abs(pTemp % 10), pWilg);
+    tekst(130, Y_POW, s, TFT_WHITE);
+  }
+  if (stacja.okno != pOkno || strcmp(stacja.powod, pPowod) != 0) {
+    pOkno = stacja.okno;
+    strncpy(pPowod, stacja.powod, sizeof(pPowod));
+    snprintf(s, sizeof(s), "okno: %s (%s)          ", pOkno ? "OTWARTE" : "zamkniete", pPowod);
+    s[26] = 0;
+    tekst(0, Y_POW + 22, s, pOkno ? TFT_YELLOW : TFT_WHITE);
+  }
+  if (stacja.wagaP != pWagaP) {
+    pWagaP = stacja.wagaP;
+    pasek(Y_POW + 48, pWagaP, jest, "duszno", "zimno");
+  }
+
+  // --- GWAR ---
+  if (stacja.gwar10 != pGwar) {
+    pGwar = stacja.gwar10;
+    const char *strefa = stacja.wagaG < -33 ? "cisza " : stacja.wagaG > 33 ? "chaos " : "praca ";
+    if (jest) snprintf(s, sizeof(s), "%3d.%d%%  %s", pGwar / 10, pGwar % 10, strefa);
+    else snprintf(s, sizeof(s), "  --.-%%        ");
+    tekst(80, Y_GWAR, s, TFT_WHITE);
+  }
+  if (stacja.wagaG != pWagaG) {
+    pWagaG = stacja.wagaG;
+    pasek(Y_GWAR + 22, pWagaG, jest, "cisza", "chaos");
+  }
+
+  // --- RUCH: do 2 opasek, każda: linia tekstu + pasek ---
+  for (int i = 0; i < MAKS_OPASEK; i++) {
+    Opaska &o = opaski[i];
+    int y = Y_RUCH + 20 + i * 36;
+    bool op = aktywna(o.czas);
+    if (op != pOpJest[i]) {
+      pOpJest[i] = op;
+      pOpKroki[i] = ~0UL; pOpWaga[i] = 999; pOpBez[i] = -1; pOpAkt[i] = -1;
+      if (!op) {
+        snprintf(s, sizeof(s), "opaska %d: brak         ", i + 1);
+        tekst(0, y, s, TFT_DARKGREY);
+        pasek(y + 18, 0, false, "bezruch", "chaos");
+      }
+    }
+    if (!op) continue;
+    if (o.kroki != pOpKroki[i] || o.bezruch != pOpBez[i] || o.akt != pOpAkt[i]) {
+      pOpKroki[i] = o.kroki; pOpBez[i] = o.bezruch; pOpAkt[i] = o.akt;
+      snprintf(s, sizeof(s), "O%d %5lu kr %3d%% %4ds ", o.id, o.kroki, o.akt, o.bezruch);
+      tekst(0, y, s, o.bezruch >= 30 ? TFT_ORANGE : TFT_WHITE);
+    }
+    if (o.waga != pOpWaga[i]) {
+      pOpWaga[i] = o.waga;
+      pasek(y + 18, o.waga, true, "bezruch", "chaos");
+    }
+  }
+}
+
+// ===================================================================
+void setup() {
+  Serial.begin(115200);
+  Serial1.begin(38400);                // D0 (RX): dane ze stacji Nano 33 BLE przewodem
+  uint16_t id = tft.readID();
+  if (id == 0xD3D3 || id == 0xFFFF || id == 0x0000) id = 0x9341;
+  tft.begin(id);
+  tft.setRotation(1);
+  rysujStale();
+
+  if (WiFi.beginAP(WIFI_SSID, WIFI_PASS) != WL_AP_LISTENING) {
+    Serial.println("Nie udalo sie uruchomic sieci Wi-Fi");
+    tft.setTextSize(1);
+    tft.setTextColor(TFT_RED, TFT_NAVY);
+    tft.setCursor(200, 8);
+    tft.print("BLAD SIECI Wi-Fi");
+    while (true) delay(1000);
+  }
+  udp.begin(UDP_PORT);
+  Serial.print("Ekran gotowy. Siec: "); Serial.print(WIFI_SSID);
+  Serial.print("  IP: "); Serial.println(WiFi.localIP());
+}
+
+void loop() {
+  static unsigned long tEkran = 0;
+  odbierz();
+  if (millis() - tEkran > 250) { tEkran = millis(); odswiez(); }
+  static unsigned long tDiag = 0;      // diagnostyka: stan stacji widziany przez ekran
+  if (millis() - tDiag > 3000) {
+    tDiag = millis();
+    Serial.print("[diag] millis="); Serial.print(millis());
+    Serial.print(" stacja.czas="); Serial.print(stacja.czas);
+    Serial.print(" temp10="); Serial.print(stacja.temp10);
+    Serial.print(" jest="); Serial.println(aktywna(stacja.czas));
+  }
+}
