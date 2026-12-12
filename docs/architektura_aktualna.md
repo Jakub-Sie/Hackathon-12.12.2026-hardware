@@ -109,6 +109,11 @@ Temperatura `-999` / wilgotność `-1` = brak odczytu czujnika.
   nie rośnie „dobre” = przewód TX (D1) → D5 albo brak wspólnego GND.
 - Test samego ekranu bez mostu: laptop w sieci `RownowagaKlasy`, potem
   `echo "S,240,40,10,0,0,0,test" | nc -u -w1 192.168.4.1 4210`; ekran powinien pokazać 24,0 °C.
+- **Watchdog w ekranie:** gdy pętla UNO stanie na 5 s (np. zawieszony moduł Wi-Fi), UNO samo się
+  restartuje; dane wracają po ok. 12 s. W `[diag]` widać `dziala_s=` (czas od startu) i `(po_watchdogu)`,
+  jeśli był taki restart. Test: w monitorze portu ekranu wpisać `ZAWIES` + Enter.
+- UNO R4 z tego zestawu ma firmware Wi-Fi **0.4.1**, a biblioteka oczekuje **0.6.0**: podejrzana
+  przyczyna zawieszeń, do aktualizacji.
 - Na starcie ekran wypisuje wersję firmware modułu Wi-Fi; starszą niż najnowsza zaktualizować
   (Arduino IDE → Narzędzia → Firmware Updater). Kanał sieci: `WIFI_KANAL` w `include/config.h`.
 - Nie działa: listwa LED WS2812 (nie świeci na żadnej płytce, prawdopodobnie uszkodzona),

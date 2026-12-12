@@ -10,6 +10,7 @@
 // ===================================================================
 #include <Arduino.h>
 #include <WiFiS3.h>
+#include <WDT.h>
 #include <Adafruit_GFX.h>
 #include <MCUFRIEND_kbv.h>
 #include "config.h"
@@ -31,7 +32,15 @@ const int MAKS_OPASEK = 2;
 
 // Liczniki diagnostyczne: ile przyszło, ile odrzucono, najdłuższa przerwa między pakietami.
 unsigned long pakiety = 0, odrzucone = 0, tOstatniPakiet = 0, najdluzszaPrzerwa = 0;
-uint16_t idOdczytane = 0, idUzyte = 0;   // sterownik ekranu: odczytany z nakładki i ten, którego używamy
+uint16_t idOdczytane = 0, idUzyte = 0;
+bool startPoWatchdogu = false;           // true: poprzednio program się zawiesił i watchdog zrestartował UNO
+
+// Watchdog: gdy pętla nie ruszy się przez 5 s (np. zawieszony moduł Wi-Fi), UNO samo się zrestartuje
+// i za kilkanaście sekund znów pokaże dane, zamiast wisieć z zamrożonym ekranem.
+const uint32_t WATCHDOG_MS = 5000;       // maks. w UNO R4 to ok. 5,6 s
+// Moduł Wi-Fi pytamy o pakiety co 10 ms, a nie w każdym obrocie pętli: każde pytanie to komenda
+// przez UART do modułu ESP32-S3, a zalewanie go komendami grozi zawieszeniem biblioteki WiFiS3.
+const unsigned long ODPYTUJ_UDP_MS = 10;   // sterownik ekranu: odczytany z nakładki i ten, którego używamy
 
 // ----------------------------- DANE --------------------------------
 struct Stacja {
@@ -104,8 +113,11 @@ void odbierz() {
 #if ODBIOR_PRZEWODEM
   odbierzPrzewod();
 #endif
-  int n;
-  while ((n = udp.parsePacket()) > 0) {
+  static unsigned long tUdp = 0;
+  if (millis() - tUdp < ODPYTUJ_UDP_MS) return;
+  tUdp = millis();
+  int n, ile = 0;
+  while (ile++ < 8 && (n = udp.parsePacket()) > 0) {   // maks. 8 naraz, żeby ekran też się odświeżał
     char buf[128];
     int len = udp.read(buf, sizeof(buf) - 1);
     if (len <= 0) continue;
@@ -266,7 +278,11 @@ long wersjaFirmware(const char *w) {
 
 // ===================================================================
 void setup() {
+  // Przyczyna ostatniego restartu: flaga WDTRF zostaje po resecie watchdoga; kasujemy ją zapisem 0.
+  startPoWatchdogu = R_SYSTEM->RSTSR1_b.WDTRF;
+  R_SYSTEM->RSTSR1 = 0;
   Serial.begin(115200);
+  if (startPoWatchdogu) Serial.println("UWAGA: start po zawieszeniu (restart przez watchdog)");
 #if ODBIOR_PRZEWODEM
   Serial1.begin(9600);                 // D0 (RX): ta sama prędkość co przewód stacji Nano
 #endif
@@ -294,11 +310,29 @@ void setup() {
     while (true) delay(1000);
   }
   udp.begin(UDP_PORT);
+  if (!WDT.begin(WATCHDOG_MS)) Serial.println("Watchdog nie wystartowal!");
   Serial.print("Ekran gotowy. Siec: "); Serial.print(WIFI_SSID);
   Serial.print("  IP: "); Serial.println(WiFi.localIP());
 }
 
 void loop() {
+  WDT.refresh();                       // "żyję": bez tego po 5 s watchdog zrestartuje UNO
+  // Test watchdoga: słowo ZAWIES + Enter w monitorze portu celowo zawiesza program.
+  // Po ok. 5 s UNO powinno się samo zrestartować, a [diag] pokaże "(po_watchdogu)".
+  static char polecenie[10];
+  static int dl = 0;
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c == '\n' || c == '\r') {
+      polecenie[dl] = 0;
+      if (strcmp(polecenie, "ZAWIES") == 0) { Serial.println("Test: zawieszam program"); while (true) {} }
+      dl = 0;
+    } else if (dl < (int)sizeof(polecenie) - 1) {
+      polecenie[dl++] = c;
+    } else {
+      dl = 0;
+    }
+  }
   static unsigned long tEkran = 0;
   odbierz();
   if (millis() - tEkran > 250) { tEkran = millis(); odswiez(); }
@@ -306,7 +340,9 @@ void loop() {
   static unsigned long tDiag = 0;      // diagnostyka: co ekran widzi z sieci
   if (millis() - tDiag > 3000) {
     tDiag = millis();
-    Serial.print("[diag] pakiety="); Serial.print(pakiety);
+    Serial.print("[diag] dziala_s="); Serial.print(millis() / 1000);
+    if (startPoWatchdogu) Serial.print(" (po_watchdogu)");
+    Serial.print(" pakiety="); Serial.print(pakiety);
     Serial.print(" odrzucone="); Serial.print(odrzucone);
     Serial.print(" ostatni_s_temu=");
     if (tOstatniPakiet) Serial.print((millis() - tOstatniPakiet) / 1000); else Serial.print("-");
