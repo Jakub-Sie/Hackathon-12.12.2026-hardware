@@ -63,7 +63,7 @@ Wgrywanie: `pio run -e <środowisko> -t upload --upload-port COMxx`.
   (Read + Notify), 14 bajtów, struktura `PakietOpaski` z `include/opaska_ble.h`.
 - Stacja czyta charakterystykę co sekundę (powiadomienia w ArduinoBLE-centrali były zawodne).
 
-### Stacja → most → ekran (tekst, jedna linia = jeden komunikat, co 1 s)
+### Stacja → most → ekran (tekst, jedna linia = jeden komunikat, co 5 s: `RAPORT_MS` w stacji)
 - Przewód: UART **9600** bodów, 8N1, linie zakończone `\r\n`. Na końcu linii suma kontrolna `*HH`
   (XOR znaków przed `*`, szesnastkowo, jak w NMEA), np. `S,243,41,12,0,0,0,OK*78`.
   Most sprawdza sumę i budowę linii (`include/linia.h`) i przekłamane linie odrzuca.
