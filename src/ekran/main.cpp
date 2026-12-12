@@ -25,9 +25,9 @@
 MCUFRIEND_kbv tft;
 WiFiUDP udp;
 
-// Po tylu ms bez danych: "brak". Wi-Fi z mostu potrafi mieć kilkusekundowe przerwy,
-// a dane ze stacji zmieniają się wolno, więc 15 s to bezpieczny zapas.
-const unsigned long TIMEOUT_MS = 15000;
+// Stacja wysyła dane co 5 s. Po TIMEOUT_MS bez danych (3 zgubione z rzędu): "brak".
+const unsigned long CO_ILE_DANE_S = 5;
+const unsigned long TIMEOUT_MS = 20000;
 const int MAKS_OPASEK = 2;
 
 // Liczniki diagnostyczne: ile przyszło, ile odrzucono, najdłuższa przerwa między pakietami.
@@ -194,7 +194,7 @@ void odswiez() {
   uint16_t kolorStanu;
   unsigned long wiek = stacja.czas ? (millis() - stacja.czas) / 1000 : 0;
   if (!stacja.czas)  { snprintf(stan, sizeof(stan), "brak stac."); kolorStanu = TFT_RED; }
-  else if (wiek < 3) { snprintf(stan, sizeof(stan), "stacja OK "); kolorStanu = TFT_GREEN; }
+  else if (wiek < CO_ILE_DANE_S + 2) { snprintf(stan, sizeof(stan), "stacja OK "); kolorStanu = TFT_GREEN; }
   else if (jest)     { snprintf(stan, sizeof(stan), "dane %2lus  ", wiek); kolorStanu = TFT_YELLOW; }
   else if (wiek < 1000) { snprintf(stan, sizeof(stan), "brak %3lus ", wiek); kolorStanu = TFT_RED; }
   else               { snprintf(stan, sizeof(stan), "brak stac."); kolorStanu = TFT_RED; }

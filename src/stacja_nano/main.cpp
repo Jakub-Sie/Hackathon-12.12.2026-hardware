@@ -3,7 +3,7 @@
 //  - POWIETRZE: DHT11/DHT22 (+ opcjonalnie gaz, deszcz)
 //  - GWAR: czujnik dźwięku LM393 (wyjście cyfrowe) + listwa 8×WS2812
 //  - RUCH: opaski Nano 33 BLE odbierane przez Bluetooth (do 2 sztuk)
-//  Co sekundę wysyła linie S,... i O,... przewodem (Serial1, pin TX, 9600, z sumą "*HH") do mostu ESP8266.
+//  Co RAPORT_MS (5 s) wysyła linie S,... i O,... przewodem (Serial1, pin TX, 9600, z sumą "*HH") do mostu ESP8266.
 //  Nano 33 BLE: wszystkie piny 3,3 V, NIE są odporne na 5 V!
 //  Wgranie: pio run -e nano33ble_stacja -t upload
 // ===================================================================
@@ -309,6 +309,7 @@ void obsluzBluetooth() {
 //  Wysyłka do UNO R4 (ekran) przewodem + log na USB
 // ===================================================================
 // Na przewód idzie linia z sumą kontrolną "*HH" (include/linia.h): most odrzuci przekłamane.
+const unsigned long RAPORT_MS = 5000;   // co tyle wysyłamy dane na ekran (opaskę czytamy co 1 s)
 const long PREDKOSC_PRZEWODU = 9600;   // ta sama w moście ESP8266; wolniej = mniej przekłamań
 
 void wyslij(const char *linia) {
@@ -386,7 +387,7 @@ void loop() {
   digitalWrite(LED_BUILTIN, jakas);
 
   if (millis() - tPowietrze > 2000) { tPowietrze = millis(); wagaPowietrza(); }
-  if (millis() - tRaport > 1000) { tRaport = millis(); raport(); }
+  if (millis() - tRaport >= RAPORT_MS) { tRaport = millis(); raport(); }
 
   // Diagnostyka: słowo RESTART + Enter w monitorze portu = ten sam restart co przy zawieszonym
   // Bluetooth (sprawdzenie, że stacja wraca z zachowaną kalibracją). Całe słowo, a nie jedna

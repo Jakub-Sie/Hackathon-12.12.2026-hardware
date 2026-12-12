@@ -135,7 +135,7 @@ void loop() {
     Serial.printf(" | z przewodu: dobre %lu, odrzucone %lu", linieOk, linieZle);
     Serial.printf(" | UDP: wyslane %lu, bledy %lu, bez Wi-Fi %lu", udpOk, udpBlad, bezWifi);
     if (przewod.overflow()) Serial.print(" | PRZEPELNIENIE bufora przewodu");
-    if (tOstatniaLinia == 0 || millis() - tOstatniaLinia > 3000)
+    if (tOstatniaLinia == 0 || millis() - tOstatniaLinia > 7000)   // stacja nadaje co 5 s
       Serial.print(" | ZE STACJI NIC NIE PRZYCHODZI (przewod TX->D5, GND?)");
     Serial.println("]");
   }
