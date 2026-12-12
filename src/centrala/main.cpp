@@ -29,6 +29,7 @@
 // ------------------- PROGI (stroić przez Serial!) -------------------
 const float TEMP_ZIMNO   = 19.0;  // °C, poniżej: zamykamy okno
 const float TEMP_DUSZNO  = 25.0;  // °C, powyżej: otwieramy okno
+const float GRZEJ_WYL    = 20.5;  // °C: nagrzewnica wyłącza się powyżej (włącza poniżej TEMP_ZIMNO)
 const int   GAZ_OTWORZ   = 80;    // wzrost odczytu gazu ponad poziom z kalibracji
 const int   GAZ_ZAMKNIJ  = 40;    // histereza: zamykamy, gdy spadnie poniżej
 const int   SMOG_PROG    = 600;   // surowy odczyt czujnika smogu (0–1023)
@@ -55,6 +56,8 @@ const char* NAZWY[] = {"POWIETRZE", "GWAR", "RUCH"};
 float temperatura = 21, wilgotnosc = 40;
 int gazBaza = 0, gazWzrost = 0, smog = 0, deszcz = 1023;
 bool oknoOtwarte = false;
+bool grzanie = false;       // nagrzewnica na wykonawcy (ESP8266)
+unsigned long ostatniWykonawca = 0;
 const char* powodOkna = "start";
 
 float gwarTlo = 5;          // amplituda tła z kalibracji
@@ -131,6 +134,11 @@ void wagaPowietrza() {
 
   okno.write(oknoOtwarte ? OKNO_OTWARTE : OKNO_ZAMKNIETE);
 
+  // Nagrzewnica z histerezą; nigdy nie grzejemy przy otwartym oknie.
+  if (temperatura < TEMP_ZIMNO)     grzanie = true;
+  else if (temperatura > GRZEJ_WYL) grzanie = false;
+  if (oknoOtwarte) grzanie = false;
+
   // Liczba dla wskazówki: co przeważa, duchota czy „złe powietrze z zewnątrz”.
   int stopienDuchoty = constrain(map(gazWzrost, 0, GAZ_OTWORZ * 2, 0, 100), 0, 100);
   stopienDuchoty = max(stopienDuchoty,
@@ -168,6 +176,7 @@ void wagaGwaru() {
 // ===================================================================
 // WAGA 3: RUCH – dane przychodzą z opaski przez UDP
 // Format pakietu: "R,<waga>,<aktywnosc%>,<sekundy_bezruchu>"
+// Wykonawca (ESP8266) pyta "E", odpowiadamy "K,<grzanie>,<okno>".
 // ===================================================================
 void odbierzOpaske() {
   int n = udp.parsePacket();
@@ -176,6 +185,15 @@ void odbierzOpaske() {
   int len = udp.read(buf, sizeof(buf) - 1);
   if (len <= 0) return;
   buf[len] = 0;
+  if (buf[0] == 'E') {
+    char odp[16];
+    snprintf(odp, sizeof(odp), "K,%d,%d", grzanie ? 1 : 0, oknoOtwarte ? 1 : 0);
+    udp.beginPacket(udp.remoteIP(), udp.remotePort());
+    udp.print(odp);
+    udp.endPacket();
+    ostatniWykonawca = millis();
+    return;
+  }
   int w, akt, bez;
   if (sscanf(buf, "R,%d,%d,%d", &w, &akt, &bez) == 3) {
     ruchWaga = constrain(w, -100, 100);
@@ -251,6 +269,8 @@ void logSerial() {
   Serial.print(" deszcz="); Serial.print(deszcz);
   Serial.print(" okno="); Serial.print(oknoOtwarte ? "OTW(" : "ZAM(");
   Serial.print(powodOkna); Serial.print(")");
+  Serial.print(" grzanie="); Serial.print(grzanie ? "TAK" : "nie");
+  Serial.print(ostatniWykonawca && millis() - ostatniWykonawca < 5000 ? "" : "(brak ESP)");
   Serial.print(" | gwar dB="); Serial.print(gwarDbGladki, 1);
   Serial.print(" | ruch="); Serial.print(opaskaPolaczona() ? ruchWaga : 999);
   Serial.print(" | wagi P/G/R="); Serial.print(wagaPowietrze);

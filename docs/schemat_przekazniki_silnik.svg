@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1150 720" width="1150" height="720" font-family="Arial, Helvetica, sans-serif">
+  <rect width="1150" height="720" fill="#ffffff"/>
+  <text x="20" y="34" font-size="22" font-weight="bold" fill="#222">Silnik lewo / prawo / stop na 2 przekaźnikach</text>
+
+  <!-- ===== PRZEKAŹNIK 1 ===== -->
+  <rect x="60" y="60" width="300" height="100" rx="8" fill="#e8f0fe" stroke="#335" stroke-width="2"/>
+  <text x="210" y="88" font-size="17" font-weight="bold" text-anchor="middle" fill="#223">PRZEKAŹNIK 1 (IN1 → pin 4)</text>
+  <text x="110" y="140" font-size="15" text-anchor="middle" font-weight="bold">NO1</text>
+  <text x="210" y="140" font-size="15" text-anchor="middle" font-weight="bold">COM1</text>
+  <text x="310" y="140" font-size="15" text-anchor="middle" font-weight="bold">NC1</text>
+  <rect x="100" y="150" width="20" height="16" fill="#888"/>
+  <rect x="200" y="150" width="20" height="16" fill="#888"/>
+  <rect x="300" y="150" width="20" height="16" fill="#888"/>
+
+  <!-- ===== PRZEKAŹNIK 2 ===== -->
+  <rect x="500" y="60" width="300" height="100" rx="8" fill="#e8f0fe" stroke="#335" stroke-width="2"/>
+  <text x="650" y="88" font-size="17" font-weight="bold" text-anchor="middle" fill="#223">PRZEKAŹNIK 2 (IN2 → pin 5)</text>
+  <text x="550" y="140" font-size="15" text-anchor="middle" font-weight="bold">NO2</text>
+  <text x="650" y="140" font-size="15" text-anchor="middle" font-weight="bold">COM2</text>
+  <text x="750" y="140" font-size="15" text-anchor="middle" font-weight="bold">NC2</text>
+  <rect x="540" y="150" width="20" height="16" fill="#888"/>
+  <rect x="640" y="150" width="20" height="16" fill="#888"/>
+  <rect x="740" y="150" width="20" height="16" fill="#888"/>
+
+  <!-- ===== SZYNA PLUS (czerwona): NO1 + NO2 ===== -->
+  <g stroke="#d32f2f" stroke-width="4" fill="none" stroke-linejoin="round">
+    <path d="M60,220 H550"/>
+    <path d="M110,166 V220"/>
+    <path d="M550,166 V220"/>
+    <path d="M60,220 V300"/>
+    <path d="M60,360 V430"/>
+  </g>
+  <circle cx="110" cy="220" r="7" fill="#d32f2f"/>
+  <circle cx="550" cy="220" r="7" fill="#d32f2f"/>
+  <text x="380" y="210" font-size="15" fill="#d32f2f" font-weight="bold">PLUS (+) → NO1 i NO2</text>
+
+  <!-- włącznik awaryjny -->
+  <circle cx="60" cy="300" r="5" fill="#d32f2f"/>
+  <circle cx="60" cy="360" r="5" fill="#d32f2f"/>
+  <path d="M60,360 L88,306" stroke="#d32f2f" stroke-width="4"/>
+  <text x="96" y="330" font-size="14" fill="#222">włącznik</text>
+  <text x="96" y="348" font-size="14" fill="#222">awaryjny</text>
+
+  <!-- ===== SZYNA MINUS (niebieska): NC1 + NC2 ===== -->
+  <g stroke="#1565c0" stroke-width="4" fill="none" stroke-linejoin="round">
+    <path d="M310,280 H840 V600 H60 V540"/>
+    <!-- NC1 w dół, przeskakuje nad szyną PLUS (łuk) -->
+    <path d="M310,166 V211 A9,9 0 0 1 310,229 V280"/>
+    <path d="M750,166 V280"/>
+    <path d="M430,600 V650"/>
+  </g>
+  <circle cx="310" cy="280" r="7" fill="#1565c0"/>
+  <circle cx="750" cy="280" r="7" fill="#1565c0"/>
+  <circle cx="430" cy="600" r="7" fill="#1565c0"/>
+  <text x="664" y="302" font-size="15" fill="#1565c0" font-weight="bold">MINUS (−) → NC1 i NC2</text>
+  <text x="440" y="672" font-size="15" fill="#1565c0" font-weight="bold">do GND Arduino (wspólna masa)</text>
+
+  <!-- ===== SILNIK (zielone): COM1 i COM2 ===== -->
+  <g stroke="#2e7d32" stroke-width="4" fill="none" stroke-linejoin="round">
+    <!-- COM1 przeskakuje nad szyną PLUS -->
+    <path d="M210,166 V211 A9,9 0 0 1 210,229 V440 H390"/>
+    <!-- COM2 przeskakuje nad szyną MINUS -->
+    <path d="M650,166 V271 A9,9 0 0 1 650,289 V440 H470"/>
+  </g>
+  <circle cx="430" cy="440" r="40" fill="#fff" stroke="#2e7d32" stroke-width="4"/>
+  <text x="430" y="452" font-size="32" font-weight="bold" text-anchor="middle" fill="#2e7d32">M</text>
+  <text x="430" y="505" font-size="15" text-anchor="middle" fill="#2e7d32" font-weight="bold">SILNIK</text>
+  <text x="230" y="430" font-size="14" fill="#2e7d32">nóżka 1</text>
+  <text x="575" y="430" font-size="14" fill="#2e7d32">nóżka 2</text>
+
+  <!-- ===== BATERIA ===== -->
+  <rect x="22" y="430" width="76" height="110" rx="6" fill="#fff8e1" stroke="#555" stroke-width="2"/>
+  <text x="60" y="456" font-size="22" font-weight="bold" text-anchor="middle" fill="#d32f2f">+</text>
+  <text x="60" y="490" font-size="13" text-anchor="middle">bateria</text>
+  <text x="60" y="506" font-size="13" text-anchor="middle">4×AA</text>
+  <text x="60" y="533" font-size="22" font-weight="bold" text-anchor="middle" fill="#1565c0">−</text>
+
+  <!-- ===== LEGENDA ===== -->
+  <rect x="870" y="60" width="265" height="300" rx="8" fill="#fafafa" stroke="#bbb"/>
+  <text x="885" y="88" font-size="16" font-weight="bold">Legenda</text>
+  <circle cx="893" cy="112" r="6" fill="#444"/>
+  <text x="908" y="117" font-size="14">kropka = przewody połączone</text>
+  <path d="M885,145 H895 A8,8 0 0 1 911,145 H921" stroke="#444" stroke-width="3" fill="none"/>
+  <path d="M903,130 V160" stroke="#444" stroke-width="3"/>
+  <text x="930" y="143" font-size="14">łuk = przewody się</text>
+  <text x="930" y="160" font-size="14">NIE stykają</text>
+  <text x="885" y="195" font-size="16" font-weight="bold">Działanie</text>
+  <text x="885" y="220" font-size="14">nic → oba COM na −</text>
+  <text x="885" y="238" font-size="14" font-weight="bold">→ STOP</text>
+  <text x="885" y="266" font-size="14">przekaźnik 1 → nóżka 1 na +</text>
+  <text x="885" y="284" font-size="14" font-weight="bold">→ PRAWO</text>
+  <text x="885" y="312" font-size="14">przekaźnik 2 → nóżka 2 na +</text>
+  <text x="885" y="330" font-size="14" font-weight="bold">→ LEWO</text>
+</svg>

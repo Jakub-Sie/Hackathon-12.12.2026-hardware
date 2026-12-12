@@ -17,6 +17,7 @@ Wskazówka na serwie pokazuje wybraną wagę (od -100 do +100, środek tarczy = 
 |---|---|---|---|
 | Arduino UNO R4 WiFi | centrala, tworzy sieć `RownowagaKlasy` | `src/centrala/` | `uno_r4_wifi` |
 | ESP32-S3 | opaska na rękę | `src/opaska/` | `esp32_s3` |
+| ESP8266 (NodeMCU) | wykonawca: nagrzewnica + silnik okna | `src/wykonawca/` | `esp8266` |
 
 Wgrywanie: `pio run -e uno_r4_wifi -t upload` oraz `pio run -e esp32_s3 -t upload`.
 Ustawienia wspólne (nazwa sieci, `TRYB_DEMO`): `include/config.h`.
@@ -48,6 +49,25 @@ Ustawienia wspólne (nazwa sieci, `TRYB_DEMO`): `include/config.h`.
 | Silniczek wibracyjny | GPIO 4 **przez tranzystor** |
 
 ⚠️ Silniczek pobiera więcej prądu, niż wytrzyma pin. Jeśli to goły silniczek (nie moduł), potrzebny jest tranzystor NPN (np. BC547 / 2N2222) z rezystorem ok. 1 kΩ na bazie i diodą równolegle do silnika. Zasilanie opaski: najprościej mały powerbank przez USB-C.
+
+## Podłączenie: wykonawca (ESP8266 NodeMCU)
+
+Sam nic nie mierzy. Co sekundę pyta centralę (UDP `E`), a centrala odpowiada `K,<grzanie>,<okno>`.
+**Gdy centrala milczy 10 s, wykonawca wyłącza nagrzewnicę i zatrzymuje silnik.**
+
+| Element | Pin |
+|---|---|
+| Przekaźnik nagrzewnicy (IN) | D1 |
+| Przekaźnik 1 silnika: prawo = otwieranie (IN) | D2 |
+| Przekaźnik 2 silnika: lewo = zamykanie (IN) | D3 |
+| Moduły przekaźników VCC / GND | VIN (5 V z USB) / GND |
+
+Silnik do przekaźników: schemat w `docs/schemat_przekazniki_silnik.svg` (COM do silnika, NO do plusa, NC do minusa).
+Silnik ma osobną baterię, a jej minus łączymy z GND NodeMCU.
+
+- Nagrzewnica włącza się poniżej `TEMP_ZIMNO` (19 °C), wyłącza powyżej `GRZEJ_WYL` (20,5 °C) i **nigdy przy otwartym oknie**.
+- Silnik nie ma czujnika krańcowego: kręci przez `CZAS_RUCHU_MS` (4 s) i staje. Dostroić na modelu okna.
+- ⚠️ Moduł przekaźników na 5 V, a ESP daje 3,3 V: jeśli przekaźnik **nie chce się wyłączyć**, zdjąć zworkę JD-VCC, podłączyć VCC do 3V3, a JD-VCC do VIN.
 
 ## Kalibracja i strojenie
 1. Po starcie centrala przez 5 s mierzy **tło** (hałas i gaz). Wtedy cisza i czujnik gazu w czystym powietrzu. W hali przytrzymajcie przycisk 2 s, żeby skalibrować na miejscu.
