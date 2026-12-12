@@ -56,6 +56,72 @@ struct Opaska {
 
 bool aktywna(unsigned long czas) { return czas && millis() - czas < TIMEOUT_MS; }
 
+// ------------------- WYKONAWCA (ESP8266) I SERWER ---------------------
+// Wykonawca pyta "E" (UDP), odpowiadamy "K,<grzanie>,<okno>,<wentylator>,<przerwa>".
+// Polecenia z serwera (opcjonalnie: scripts/most.mjs w repo web) przychodzą jako "K,..." przez USB
+// albo UDP. Gdy serwer milczy > 15 s (albo go nie ma), decyzja lokalna jak w centrali.
+const unsigned long SERWER_TIMEOUT_MS = 15000;
+const float TEMP_ZIMNO = 19.0;                   // lokalnie: grzanie poniżej
+const float GRZEJ_WYL  = 20.5;                   // lokalnie: grzanie wyłączone powyżej
+
+struct Polecenie {
+  int grzanie = 0, okno = 0, wentylator = 0, przerwa = 0;
+  unsigned long czas = 0;
+} serwer;
+bool grzanieLokalne = false;
+unsigned long pytaniaWykonawcy = 0;
+
+bool serwerAktywny() { return serwer.czas && millis() - serwer.czas < SERWER_TIMEOUT_MS; }
+
+bool przetworzPolecenie(const char *linia) {
+  Polecenie p;
+  if (sscanf(linia, "K,%d,%d,%d,%d", &p.grzanie, &p.okno, &p.wentylator, &p.przerwa) < 2) return false;
+  p.czas = millis();
+  serwer = p;
+  return true;
+}
+
+Polecenie biezacePolecenie() {
+  if (serwerAktywny()) return serwer;
+  Polecenie p;
+  bool jest = aktywna(stacja.czas) && stacja.temp10 != -999;
+  p.okno = jest ? stacja.okno : 0;
+  if (!jest || p.okno) grzanieLokalne = false;
+  else if (stacja.temp10 < TEMP_ZIMNO * 10) grzanieLokalne = true;
+  else if (stacja.temp10 > GRZEJ_WYL * 10) grzanieLokalne = false;
+  p.grzanie = grzanieLokalne;
+  return p;
+}
+
+void odpowiedzWykonawcy() {
+  Polecenie p = biezacePolecenie();
+  char odp[24];
+  snprintf(odp, sizeof(odp), "K,%d,%d,%d,%d", p.grzanie, p.okno, p.wentylator, p.przerwa);
+  udp.beginPacket(udp.remoteIP(), udp.remotePort());
+  udp.print(odp);
+  udp.endPacket();
+  pytaniaWykonawcy++;
+}
+
+// "K,..." z serwera przez USB
+void odbierzUsb() {
+  static char buf[32];
+  static int len = 0;
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c == '\r') continue;
+    if (c == '\n') {
+      buf[len] = 0;
+      if (len > 0) przetworzPolecenie(buf);
+      len = 0;
+    } else if (len < (int)sizeof(buf) - 1) {
+      buf[len++] = c;
+    } else {
+      len = 0;
+    }
+  }
+}
+
 // ----------------------------- ODBIÓR ------------------------------
 void przetworzLinie(char *linia) {
   // Suma "*HH" jest tylko na przewodzie; UDP z mostu przychodzi już bez niej i sprawdzone.
@@ -110,6 +176,7 @@ void odbierzPrzewod() {
 #endif
 
 void odbierz() {
+  odbierzUsb();
 #if ODBIOR_PRZEWODEM
   odbierzPrzewod();
 #endif
@@ -123,6 +190,8 @@ void odbierz() {
     if (len <= 0) continue;
     buf[len] = 0;
     while (len > 0 && (buf[len - 1] == '\r' || buf[len - 1] == '\n')) buf[--len] = 0;
+    if (buf[0] == 'E' && buf[1] == 0) { odpowiedzWykonawcy(); continue; }   // pytanie wykonawcy
+    if (buf[0] == 'K') { przetworzPolecenie(buf); continue; }             // serwer przez UDP
     unsigned long teraz = millis();
     if (tOstatniPakiet && teraz - tOstatniPakiet > najdluzszaPrzerwa)
       najdluzszaPrzerwa = teraz - tOstatniPakiet;
@@ -349,6 +418,8 @@ void loop() {
     Serial.print(" najdluzsza_przerwa_ms="); Serial.print(najdluzszaPrzerwa);
     Serial.print(" temp10="); Serial.print(stacja.temp10);
     Serial.print(" stacja="); Serial.print(aktywna(stacja.czas) ? "jest" : "brak");
+    Serial.print(" wykonawca_pytania="); Serial.print(pytaniaWykonawcy);
+    Serial.print(" serwer="); Serial.print(serwerAktywny() ? "jest" : "brak");
     Serial.print(" ekran_id=0x"); Serial.print(idOdczytane, HEX);
     Serial.print("->0x"); Serial.println(idUzyte, HEX);
   }
