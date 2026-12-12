@@ -1,5 +1,9 @@
 # System Równowagi Klasy: dokumentacja dla zespołu web
 
+> ⚠️ **Stan na 12.12.2026 (wieczór): to jest plan, NIE zaimplementowano go.** Żadna płytka nie
+> wysyła dziś danych do serwera. Aktualna architektura, format danych i co trzeba dopisać, żeby
+> serwer dostawał dane: `docs/architektura_aktualna.md`.
+
 Ten dokument mówi, **co wysyła stacja bazowa** i **co ma zrobić serwer**. Format JSON poniżej to propozycja zespołu sprzętowego. Jeśli chcecie coś zmienić, uzgodnijcie to na początku dnia, bo zmiana po stronie Arduino oznacza ponowne wgrywanie programu.
 
 ## 1. Jak to działa

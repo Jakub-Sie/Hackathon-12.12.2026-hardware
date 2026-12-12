@@ -11,6 +11,9 @@
 Wskazówka na serwie pokazuje wybraną wagę (od -100 do +100, środek tarczy = złoty środek).
 **Przycisk:** krótko = następna waga, przytrzymanie 2 s = ponowna kalibracja (cisza, czyste powietrze).
 
+> ⚠️ **Sprzęt zmienił się w trakcie hackathonu.** Aktualne płytki, połączenia i przepływ danych
+> (w tym: co komunikuje się z serwerem) są w `docs/architektura_aktualna.md`. Poniżej pierwotny plan.
+
 ## Dwie płytki
 
 | Płytka | Rola | Folder z kodem | Środowisko PlatformIO |
@@ -48,6 +51,21 @@ Ustawienia wspólne (nazwa sieci, `TRYB_DEMO`): `include/config.h`.
 | Silniczek wibracyjny | GPIO 4 **przez tranzystor** |
 
 ⚠️ Silniczek pobiera więcej prądu, niż wytrzyma pin. Jeśli to goły silniczek (nie moduł), potrzebny jest tranzystor NPN (np. BC547 / 2N2222) z rezystorem ok. 1 kΩ na bazie i diodą równolegle do silnika. Zasilanie opaski: najprościej mały powerbank przez USB-C.
+
+## Opaska w wersji Arduino Nano 33 BLE Sense Rev2 (Bluetooth)
+
+Akcelerometr BMI270 jest na płytce, więc nic nie trzeba podłączać. Kod: `src/opaska_nano/`, wgrywanie: `pio run -e nano33ble -t upload`.
+
+- Liczy **aktywność** (% sekund z ruchem), **kroki**, **kroki na minutę** i **dystans** (kroki × `DLUGOSC_KROKU_M`, domyślnie 0,65 m).
+- Krok liczy się dopiero w serii co najmniej 4 kroków w rytmie chodu, żeby gesty przy biurku nie nabijały licznika.
+- Co sekundę wysyła przez Bluetooth LE pakiet `PakietOpaski` (`include/opaska_ble.h`). Nazwa w Bluetooth: `Opaska-1`. Druga opaska: zmienić `OPASKA_ID` na 2.
+- Dioda L świeci, gdy odbiornik jest połączony.
+- Monitor portu (115200): `R,waga,aktywnosc%,bezruch_s,kroki,kroki_na_min,dystans_m`.
+- Silniczek wibracyjny (opcjonalny): D2 → 2×330 Ω → baza NPN, silnik między 3.3V a kolektorem, emiter do GND, dioda równolegle do silnika.
+
+**Odbiornik:** `src/odbiornik_ble/` na UNO R4 WiFi (`pio run -e uno_r4_ble -t upload`). Pokazuje dane w monitorze portu i wysyła je linią `O,id,waga,aktywnosc,bezruch_s,kroki,kroki_na_min,dystans_cm` na pin D1 (TX).
+
+⚠️ UNO R4 WiFi ma jeden moduł radiowy (ESP32-S3) na Wi-Fi i Bluetooth. Nie wiadomo, czy centrala utrzyma jednocześnie sieć Wi-Fi i połączenie z opaską. Jeśli nie, to drugie UNO R4 robi za „most”: odbiera opaskę przez Bluetooth i podaje dane centrali przewodem (D1 mostu → D0 centrali, GND–GND).
 
 ## Kalibracja i strojenie
 1. Po starcie centrala przez 5 s mierzy **tło** (hałas i gaz). Wtedy cisza i czujnik gazu w czystym powietrzu. W hali przytrzymajcie przycisk 2 s, żeby skalibrować na miejscu.
