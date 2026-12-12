@@ -49,11 +49,23 @@ Adafruit_NeoPixel listwa(8, PIN_LED, NEO_GRB + NEO_KHZ800);
 WiFiUDP udp;
 
 // Serwo przez wbudowany PWM (LEDC): 50 Hz, impuls 0,5–2,5 ms = 0–180°.
+// Rdzeń ESP32 3.x adresuje PWM numerem pinu, 2.x (PlatformIO espressif32 6.x) numerem kanału.
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
 void serwoStart(int pin) { if (pin >= 0) ledcAttach(pin, 50, 14); }
+void serwoPwm(int pin, uint32_t wypelnienie) { ledcWrite(pin, wypelnienie); }
+#else
+int kanalSerwa(int pin) { return pin == PIN_OKNO ? 0 : 1; }
+void serwoStart(int pin) {
+  if (pin < 0) return;
+  ledcSetup(kanalSerwa(pin), 50, 14);
+  ledcAttachPin(pin, kanalSerwa(pin));
+}
+void serwoPwm(int pin, uint32_t wypelnienie) { ledcWrite(kanalSerwa(pin), wypelnienie); }
+#endif
 void serwoUstaw(int pin, int kat) {
   if (pin < 0) return;
   uint32_t us = 500 + (uint32_t)constrain(kat, 0, 180) * 2000 / 180;
-  ledcWrite(pin, us * 16384 / 20000);
+  serwoPwm(pin, us * 16384 / 20000);
 }
 
 // ----------------------------- STAN --------------------------------

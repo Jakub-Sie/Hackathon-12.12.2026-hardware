@@ -1,7 +1,7 @@
 // ===================================================================
 //  SYSTEM RÓWNOWAGI KLASY – EKRAN (UNO R4 WiFi + nakładka TFT 2,4" ILI9340/9341)
-//  - tworzy sieć Wi-Fi WIFI_SSID (config.h), stacja ESP32-S3 łączy się do niej
-//  - odbiera linie ze stacji przez UDP (stacja ESP32-S3) albo przewodem na D0 (stacja Nano 33 BLE):
+//  - tworzy sieć Wi-Fi WIFI_SSID (config.h), most ESP8266 (albo stacja ESP32-S3) łączy się do niej
+//  - odbiera linie ze stacji przez UDP (opcjonalnie też przewodem na D0, patrz ODBIOR_PRZEWODEM):
 //      S,temp×10,wilgotnosc,gwar%×10,wagaPowietrze,wagaGwar,okno(0/1),powod
 //      O,id,waga,aktywnosc%,bezruch_s,kroki,kroki_na_min,dystans_cm
 //  - pokazuje wszystko na ekranie (odświeża tylko to, co się zmieniło)
@@ -13,12 +13,24 @@
 #include <Adafruit_GFX.h>
 #include <MCUFRIEND_kbv.h>
 #include "config.h"
+#include "linia.h"
+
+// 1 = czytaj też przewód na D0 (Serial1). Nakładka TFT zakrywa D0, więc dane idą przez most
+// ESP8266 i Wi-Fi; niepodłączony D0 łapie zakłócenia i zapycha pętlę śmieciami. Domyślnie 0.
+#define ODBIOR_PRZEWODEM 0
+// 1 = co 3 s linia [diag] na USB (liczniki pakietów, przerwy). Przed pokazem można dać 0.
+#define DIAG 1
 
 MCUFRIEND_kbv tft;
 WiFiUDP udp;
 
-const unsigned long TIMEOUT_MS = 5000;   // po tylu ms bez danych: "brak"
+// Po tylu ms bez danych: "brak". Wi-Fi z mostu potrafi mieć kilkusekundowe przerwy,
+// a dane ze stacji zmieniają się wolno, więc 15 s to bezpieczny zapas.
+const unsigned long TIMEOUT_MS = 15000;
 const int MAKS_OPASEK = 2;
+
+// Liczniki diagnostyczne: ile przyszło, ile odrzucono, najdłuższa przerwa między pakietami.
+unsigned long pakiety = 0, odrzucone = 0, tOstatniPakiet = 0, najdluzszaPrzerwa = 0;
 
 // ----------------------------- DANE --------------------------------
 struct Stacja {
@@ -36,6 +48,12 @@ bool aktywna(unsigned long czas) { return czas && millis() - czas < TIMEOUT_MS; 
 
 // ----------------------------- ODBIÓR ------------------------------
 void przetworzLinie(char *linia) {
+  // Suma "*HH" jest tylko na przewodzie; UDP z mostu przychodzi już bez niej i sprawdzone.
+  if (!sprawdzIObetnijSume(linia) || !liniaPoprawna(linia)) {
+    odrzucone++;
+    Serial.print("odrzucona: "); Serial.println(linia);
+    return;
+  }
   if (linia[0] == 'S') {
     Stacja s;
     char powod[12] = "";
@@ -60,6 +78,8 @@ void przetworzLinie(char *linia) {
 }
 
 // Te same linie mogą przyjść przewodem: stacja Nano 33 BLE, jej TX -> D0 (Serial1) w UNO R4.
+// Uwaga: Nano daje 3,3 V, a UNO R4 pracuje na 5 V i może tego nie czytać pewnie.
+#if ODBIOR_PRZEWODEM
 void odbierzPrzewod() {
   static char buf[128];
   static int len = 0;
@@ -77,15 +97,24 @@ void odbierzPrzewod() {
     }
   }
 }
+#endif
 
 void odbierz() {
+#if ODBIOR_PRZEWODEM
   odbierzPrzewod();
+#endif
   int n;
   while ((n = udp.parsePacket()) > 0) {
     char buf[128];
     int len = udp.read(buf, sizeof(buf) - 1);
     if (len <= 0) continue;
     buf[len] = 0;
+    while (len > 0 && (buf[len - 1] == '\r' || buf[len - 1] == '\n')) buf[--len] = 0;
+    unsigned long teraz = millis();
+    if (tOstatniPakiet && teraz - tOstatniPakiet > najdluzszaPrzerwa)
+      najdluzszaPrzerwa = teraz - tOstatniPakiet;
+    tOstatniPakiet = teraz;
+    pakiety++;
     Serial.println(buf);
     przetworzLinie(buf);
   }
@@ -136,6 +165,7 @@ void rysujStale() {
 }
 
 // Zapamiętane stany, żeby rysować tylko zmiany.
+char pStan[12] = "";
 int pStacja = -1, pTemp = -2000, pWilg = -2, pOkno = -1, pWagaP = 999, pGwar = -1, pWagaG = 999;
 char pPowod[12] = "?";
 int pOpJest[MAKS_OPASEK] = {-1, -1}, pOpWaga[MAKS_OPASEK] = {999, 999};
@@ -146,12 +176,24 @@ void odswiez() {
   char s[40];
   bool jest = aktywna(stacja.czas);
 
+  // Nagłówek: świeże dane = "stacja OK", starsze = ile sekund temu przyszły.
+  char stan[12];
+  uint16_t kolorStanu;
+  unsigned long wiek = stacja.czas ? (millis() - stacja.czas) / 1000 : 0;
+  if (!stacja.czas)  { snprintf(stan, sizeof(stan), "brak stac."); kolorStanu = TFT_RED; }
+  else if (wiek < 3) { snprintf(stan, sizeof(stan), "stacja OK "); kolorStanu = TFT_GREEN; }
+  else if (jest)     { snprintf(stan, sizeof(stan), "dane %2lus  ", wiek); kolorStanu = TFT_YELLOW; }
+  else if (wiek < 1000) { snprintf(stan, sizeof(stan), "brak %3lus ", wiek); kolorStanu = TFT_RED; }
+  else               { snprintf(stan, sizeof(stan), "brak stac."); kolorStanu = TFT_RED; }
+  if (strcmp(stan, pStan) != 0) {
+    strcpy(pStan, stan);
+    tft.setTextSize(2);
+    tft.setTextColor(kolorStanu, TFT_NAVY);
+    tft.setCursor(200, 5);
+    tft.print(stan);
+  }
   if (jest != pStacja) {
     pStacja = jest;
-    tft.setTextSize(2);
-    tft.setTextColor(jest ? TFT_GREEN : TFT_RED, TFT_NAVY);
-    tft.setCursor(200, 5);
-    tft.print(jest ? "stacja OK " : "brak stac.");
     pTemp = -2000; pWilg = -2; pOkno = -1; pWagaP = 999; pGwar = -1; pWagaG = 999;   // przerysuj
   }
 
@@ -214,17 +256,33 @@ void odswiez() {
   }
 }
 
+// "0.6.0" -> 600, żeby porównać wersje liczbowo ("0.10.0" jest nowsze niż "0.6.0").
+long wersjaFirmware(const char *w) {
+  int a = 0, b = 0, c = 0;
+  sscanf(w, "%d.%d.%d", &a, &b, &c);
+  return a * 10000L + b * 100L + c;
+}
+
 // ===================================================================
 void setup() {
   Serial.begin(115200);
-  Serial1.begin(38400);                // D0 (RX): dane ze stacji Nano 33 BLE przewodem
+#if ODBIOR_PRZEWODEM
+  Serial1.begin(9600);                 // D0 (RX): ta sama prędkość co przewód stacji Nano
+#endif
   uint16_t id = tft.readID();
   if (id == 0xD3D3 || id == 0xFFFF || id == 0x0000) id = 0x9341;
   tft.begin(id);
   tft.setRotation(1);
   rysujStale();
 
-  if (WiFi.beginAP(WIFI_SSID, WIFI_PASS) != WL_AP_LISTENING) {
+  // Stary firmware modułu radiowego UNO R4 miał błędy w obsłudze UDP: warto mieć najnowszy
+  // (Arduino IDE: Narzędzia -> Firmware Updater).
+  Serial.print("Firmware modulu Wi-Fi: "); Serial.print(WiFi.firmwareVersion());
+  Serial.print(" (najnowszy znany: "); Serial.print(WIFI_FIRMWARE_LATEST_VERSION); Serial.println(")");
+  if (wersjaFirmware(WiFi.firmwareVersion()) < wersjaFirmware(WIFI_FIRMWARE_LATEST_VERSION))
+    Serial.println("UWAGA: stary firmware Wi-Fi, zaktualizuj go (Firmware Updater)");
+
+  if (WiFi.beginAP(WIFI_SSID, WIFI_PASS, WIFI_KANAL) != WL_AP_LISTENING) {
     Serial.println("Nie udalo sie uruchomic sieci Wi-Fi");
     tft.setTextSize(1);
     tft.setTextColor(TFT_RED, TFT_NAVY);
@@ -241,12 +299,17 @@ void loop() {
   static unsigned long tEkran = 0;
   odbierz();
   if (millis() - tEkran > 250) { tEkran = millis(); odswiez(); }
-  static unsigned long tDiag = 0;      // diagnostyka: stan stacji widziany przez ekran
+#if DIAG
+  static unsigned long tDiag = 0;      // diagnostyka: co ekran widzi z sieci
   if (millis() - tDiag > 3000) {
     tDiag = millis();
-    Serial.print("[diag] millis="); Serial.print(millis());
-    Serial.print(" stacja.czas="); Serial.print(stacja.czas);
+    Serial.print("[diag] pakiety="); Serial.print(pakiety);
+    Serial.print(" odrzucone="); Serial.print(odrzucone);
+    Serial.print(" ostatni_s_temu=");
+    if (tOstatniPakiet) Serial.print((millis() - tOstatniPakiet) / 1000); else Serial.print("-");
+    Serial.print(" najdluzsza_przerwa_ms="); Serial.print(najdluzszaPrzerwa);
     Serial.print(" temp10="); Serial.print(stacja.temp10);
-    Serial.print(" jest="); Serial.println(aktywna(stacja.czas));
+    Serial.print(" stacja="); Serial.println(aktywna(stacja.czas) ? "jest" : "brak");
   }
+#endif
 }

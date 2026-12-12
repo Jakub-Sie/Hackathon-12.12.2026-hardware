@@ -65,6 +65,12 @@ Oznaczenia: ✅ działa (sprawdzone w logu lub potwierdzone na sprzęcie) · ⚠
 - na ekranie pokazywać „ostatnie dane X s temu” zamiast samego OK/brak,
 - po wszystkich poprawkach: nie przekładać kabli przez kilka minut i obserwować `[diag]` w logu ekranu.
 
+**Zrobione w gałęzi `poprawki-komunikacji` (skompilowane, jeszcze nie sprawdzone na sprzęcie):**
+wszystkie punkty powyżej, a do tego przewód 9600 bodów z sumą kontrolną (koniec przekłamanych linii, błąd nr 14),
+ponowne łączenie Wi-Fi w moście po 15 s, dioda mostu jako wskaźnik stanu, liczniki w logach mostu i ekranu,
+ostrzeżenie o starym firmware Wi-Fi w UNO R4. Poprawiony też błąd w stacji: `#define PIN_LED 6` nadpisywał
+diodę płytki (`LED_BUILTIN`), więc dioda „opaska połączona” nie działała, a pin 6 listwy był przełączany.
+
 ### 3.2 Komunikacja z serwerem ❌ (NIEZROBIONE)
 W kodzie nie ma żadnego zapytania HTTP. Plan z `api_dla_zespolu_web.md` (`POST /api/pomiary`,
 `GET /api/zewnatrz`) nie został wdrożony. Dodatkowo sieć `RownowagaKlasy` tworzona przez UNO nie ma

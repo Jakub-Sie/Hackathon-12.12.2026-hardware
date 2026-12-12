@@ -3,6 +3,10 @@
 #include <Arduino.h>
 #include <Adafruit_NeoPixel.h>
 
+#if ESP_ARDUINO_VERSION_MAJOR < 3
+#define rgbLedWrite neopixelWrite   // w rdzeniu ESP32 2.x ta sama funkcja ma starą nazwę
+#endif
+
 #define PIN_LISTWA 7
 #define TRYB_WBUDOWANY 1   // 1 = funkcja wbudowana ESP (1. dioda), 0 = biblioteka Adafruit (cała listwa)
 Adafruit_NeoPixel listwa(8, PIN_LISTWA, NEO_GRB + NEO_KHZ800);
