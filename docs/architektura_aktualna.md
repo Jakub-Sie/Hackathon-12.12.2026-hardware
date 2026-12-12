@@ -82,7 +82,14 @@ Temperatura `-999` / wilgotność `-1` = brak odczytu czujnika.
 
 ## Zabezpieczenia połączenia Bluetooth (dopisane w trakcie testów)
 - Stacja: przy jednej opasce nie skanuje dalej (skanowanie przy połączeniu gubiło połączenie),
-  po nieudanym łączeniu i po 30 s bez opaski restartuje Bluetooth, opaskę milczącą 8 s rozłącza.
+  opaskę milczącą 8 s rozłącza.
+- Stacja skanuje bez przerwy (bez odświeżania co 10 s): każde `stopScan()` czeka ok. 1 s na radio
+  i wcześniej dawało przerwy 2–4 s w danych na ekranie.
+- Stacja nie wyłącza Bluetooth (`BLE.end()` + `BLE.begin()` na Nano 33 BLE się nie udaje).
+  Po nieudanym łączeniu zaczyna skan od nowa; po 2 nieudanych z rzędu robi restart całej płytki
+  (ok. 1,6 s przerwy), a kalibracja szumu przetrwa go w rejestrze `GPREGRET2`.
+  Test restartu: w monitorze portu stacji wpisać `RESTART` + Enter.
+- **ArduinoBLE 1.3.7 na sztywno** (`platformio.ini`): z 1.5.0 stacja w ogóle nie znajdowała opaski.
 - Opaska: gdy nie jest połączona, ponawia ogłaszanie co 3 s (**ta poprawka jest w kodzie, ale nie
   została jeszcze wgrana na opaskę**).
 

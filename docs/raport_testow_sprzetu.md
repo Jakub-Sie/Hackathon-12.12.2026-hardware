@@ -71,6 +71,14 @@ ponowne łączenie Wi-Fi w moście po 15 s, dioda mostu jako wskaźnik stanu, li
 ostrzeżenie o starym firmware Wi-Fi w UNO R4. Poprawiony też błąd w stacji: `#define PIN_LED 6` nadpisywał
 diodę płytki (`LED_BUILTIN`), więc dioda „opaska połączona” nie działała, a pin 6 listwy był przełączany.
 
+**Sprawdzone na sprzęcie (12.12.2026, popołudnie), cały tor opaska → stacja → most → ekran:**
+- 120 s bez opasek: 116/116 linii doszło do ekranu, 0 odrzuconych, jedyna przerwa = celowy restart (2,1 s).
+- Z opaską: połączenie po ok. 6 s, linie `O` co 1 s na ekranie, 0 odrzuconych; przerwa 3,2 s tylko
+  w chwili łączenia (stacja przerywa skan).
+- Przyczyny przerw, które znaleziono i usunięto: (1) ArduinoBLE 1.5.0 — po `BLE.end()` nie startował
+  ponownie, a skan nie znajdował opaski → przypięta wersja 1.3.7; (2) odświeżanie skanu co 10 s
+  blokowało stację na ok. 3 s (zmierzone: `stopScan` 1000 ms, `scanForUuid` 2002 ms).
+
 ### 3.2 Komunikacja z serwerem ❌ (NIEZROBIONE)
 W kodzie nie ma żadnego zapytania HTTP. Plan z `api_dla_zespolu_web.md` (`POST /api/pomiary`,
 `GET /api/zewnatrz`) nie został wdrożony. Dodatkowo sieć `RownowagaKlasy` tworzona przez UNO nie ma

@@ -14,6 +14,12 @@
 #include "opaska_ble.h"
 #include "linia.h"
 
+// Wywołanie Bluetooth dłuższe niż 300 ms trafia do logu: stopScan() czeka ok. 1 s na odpowiedź
+// radia (a w ArduinoBLE 1.5 także scanForUuid() 2 s), a w tym czasie stacja nie wysyła danych.
+// Używamy ArduinoBLE 1.3.7 (platformio.ini): z 1.5.0 skanowanie w ogóle nie znajdowało opaski.
+#define WOLNE_BLE(x) do { unsigned long _t = millis(); x; unsigned long _d = millis() - _t; \
+  if (_d > 300) { Serial.print("[wolne BLE] " #x ": "); Serial.print(_d); Serial.println(" ms"); } } while (0)
+
 // ----------------------------- PINY --------------------------------
 #define PIN_DHT        2    // SIG czujnika temperatury i wilgotności (zasilanie 3V3)
 #define PIN_DZWIEK     3    // OUT czujnika dźwięku LM393 (zasilanie 3V3)
@@ -151,7 +157,46 @@ void wagaPowietrza() {
 //  BLUETOOTH: szukanie, łączenie i odbiór opasek (Nano = centrala BLE)
 // ===================================================================
 bool skanuje = false;
+bool bleDziala = false;                // false: BLE.begin() się nie udał, nie dotykamy Bluetooth
 unsigned long tOstatniaOpaska = 0;     // kiedy ostatnio jakaś opaska była połączona / znaleziona
+int nieudaneLaczenia = 0;              // z rzędu; zerowane po udanym połączeniu
+
+// UWAGA: na Nano 33 BLE BLE.end() + BLE.begin() NIE działa (begin zwraca błąd, sprawdzone
+// z ArduinoBLE 1.5.0), a każde późniejsze wywołanie Bluetooth czeka 1 s na odpowiedź, co blokowało
+// wysyłkę danych na 2–4 s. Dlatego nie wyłączamy Bluetooth: zwykle wystarczy zacząć skanowanie od nowa,
+// a gdy Bluetooth naprawdę utknie, restartujemy całą stację z zachowaną kalibracją.
+
+// Kalibracja przetrwa programowy restart w rejestrze GPREGRET2 procesora nRF52840: rejestr
+// zachowuje wartość przy restarcie (także przez bootloader, który używa tylko GPREGRET),
+// a po włączeniu zasilania ma 0, więc wtedy stacja kalibruje się normalnie.
+// Bity: 7 = zapisane, 6 = stan czujnika dźwięku w ciszy, 0–5 = tło gwaru co 0,5 % (0–31,5 %).
+// (Zmienna w RAM .noinit nie działa: bootloader zamazuje RAM, sprawdzone na sprzęcie.)
+void zapiszKalibracje() {
+  uint32_t tlo = constrain((int)lroundf(gwarTlo * 2), 0, 63);
+  NRF_POWER->GPREGRET2 = 0x80 | (dzwiekSpoczynek == HIGH ? 0x40 : 0) | tlo;
+}
+
+bool wczytajKalibracje() {
+  uint32_t r = NRF_POWER->GPREGRET2 & 0xFF;
+  NRF_POWER->GPREGRET2 = 0;            // jednorazowo: następny zwykły start kalibruje normalnie
+  if (!(r & 0x80)) return false;
+  dzwiekSpoczynek = (r & 0x40) ? HIGH : LOW;
+  gwarTlo = (r & 0x3F) / 2.0f;
+  if (PIN_GAZ >= 0) {                  // czujnik gazu nie wymaga ciszy: szybki pomiar bazy
+    long suma = 0;
+    for (int i = 0; i < 40; i++) suma += analogRead(PIN_GAZ);
+    gazBaza = suma / 40;
+  }
+  return true;
+}
+
+void restartStacji(const char *powod) {
+  Serial.print("Bluetooth utknal ("); Serial.print(powod);
+  Serial.println("): restart stacji, kalibracja zostaje");
+  zapiszKalibracje();
+  delay(50);                           // niech log i ostatnia linia wyjdą z buforów
+  NVIC_SystemReset();
+}
 
 int ilePolaczonych() {
   int n = 0;
@@ -159,17 +204,14 @@ int ilePolaczonych() {
   return n;
 }
 
-// ArduinoBLE po nieudanym łączeniu potrafi przestać skanować do restartu: restartujemy sam Bluetooth.
-void restartBle(const char *powod) {
-  Serial.print("Restart Bluetooth: "); Serial.println(powod);
-  BLE.stopScan();
+// Rozłącza opaski i zaczyna skanowanie od nowa, bez wyłączania Bluetooth.
+void restartSkanu(const char *powod) {
+  Serial.print("Bluetooth: skanuje od nowa ("); Serial.print(powod); Serial.println(")");
+  if (skanuje) WOLNE_BLE(BLE.stopScan());
   for (auto &o : opaski) {
     if (o.zajeta) o.urzadzenie.disconnect();
     o.zajeta = false;
   }
-  BLE.end();
-  delay(200);
-  if (!BLE.begin()) Serial.println("Blad startu Bluetooth!");
   skanuje = false;
   tOstatniaOpaska = millis();
 }
@@ -182,10 +224,17 @@ void polacz(BLEDevice d) {
   Serial.print("Lacze z "); Serial.print(d.localName()); Serial.println("...");
   tOstatniaOpaska = millis();
   if (!d.connect()) {
-    Serial.println("  nie udalo sie");
-    if (ilePolaczonych() == 0) restartBle("nieudane laczenie");
+    nieudaneLaczenia++;
+    Serial.print("  nie udalo sie ("); Serial.print(nieudaneLaczenia); Serial.println(". raz z rzedu)");
+    if (ilePolaczonych() == 0) {
+      // ArduinoBLE po nieudanym łączeniu potrafi przestać znajdować opaskę: najpierw nowy skan,
+      // a jeśli to nie pomogło i znów się nie udało, restart całej stacji.
+      if (nieudaneLaczenia >= 2) restartStacji("2 nieudane laczenia");
+      else restartSkanu("nieudane laczenie");
+    }
     return;
   }
+  nieudaneLaczenia = 0;
   if (!d.discoverAttributes()) { Serial.println("  brak uslug, rozlaczam"); d.disconnect(); return; }
   BLECharacteristic c = d.characteristic(OPASKA_UUID_DANYCH);
   if (!c || !c.canSubscribe() || !c.subscribe()) {
@@ -202,7 +251,8 @@ void polacz(BLEDevice d) {
 }
 
 void obsluzBluetooth() {
-  BLE.poll();                          // obsługa zdarzeń Bluetooth (powiadomienia, rozłączenia)
+  if (!bleDziala) return;              // bez działającego Bluetooth każde wywołanie blokuje na 1 s
+  WOLNE_BLE(BLE.poll());               // obsługa zdarzeń Bluetooth (powiadomienia, rozłączenia)
   int zajete = 0;
   for (auto &o : opaski) {
     if (!o.zajeta) continue;
@@ -230,28 +280,27 @@ void obsluzBluetooth() {
   }
 
   if (zajete > 0) tOstatniaOpaska = millis();
-  else if (millis() - tOstatniaOpaska > 30000) { restartBle("30 s bez opaski"); return; }
 
+  // Skanujemy bez przerwy (true = zgłaszaj każde ogłoszenie, także po rozłączeniu opaski).
+  // Bez okresowego zatrzymywania i wznawiania skanu: każde takie wznowienie blokowało stację
+  // na ok. 3 s (stopScan 1 s + scanForUuid 2 s, zmierzone), a co 10 s dawało przerwy na ekranie.
   if (zajete < MAKS_OPASEK) {
-    static unsigned long tSkan = 0;
-    if (skanuje && millis() - tSkan > 10000) { BLE.stopScan(); skanuje = false; }   // świeży skan co 10 s
     if (!skanuje) {
-      BLE.scanForUuid(OPASKA_UUID_USLUGI, true);   // true: zgłaszaj każde ogłoszenie (także po rozłączeniu)
+      WOLNE_BLE(BLE.scanForUuid(OPASKA_UUID_USLUGI, true));
       skanuje = true;
-      tSkan = millis();
     }
     BLEDevice d = BLE.available();
     if (d) {
       bool juz = false;                // ta sama opaska już połączona?
       for (auto &o : opaski) if (o.zajeta && o.urzadzenie.address() == d.address()) juz = true;
       if (!juz) {
-        BLE.stopScan();
+        WOLNE_BLE(BLE.stopScan());
         skanuje = false;
         polacz(d);
       }
     }
   } else if (skanuje) {
-    BLE.stopScan();
+    WOLNE_BLE(BLE.stopScan());
     skanuje = false;
   }
 }
@@ -309,10 +358,23 @@ void setup() {
   listwa.fill(listwa.Color(255, 255, 255));   // krótki test: wszystkie diody białe
   listwa.show();
 
-  if (!BLE.begin()) Serial.println("Blad startu Bluetooth! (opaski nie beda dzialac)");
+  bleDziala = BLE.begin();
+  if (!bleDziala) Serial.println("Blad startu Bluetooth! (opaski nie beda dzialac, czujniki tak)");
 
-  delay(800);
-  kalibracja();
+  if (wczytajKalibracje()) {
+    Serial.print("Start po restarcie: kalibracja zachowana, LM393 w ciszy=");
+    Serial.print(dzwiekSpoczynek ? "HIGH" : "LOW");
+    Serial.print(", tlo="); Serial.print(gwarTlo, 1); Serial.println("%");
+  } else {
+    delay(800);
+    kalibracja();
+  }
+  // Pierwszy odczyt temperatury od razu, żeby pierwsze linie nie miały -999 (ekran pokazałby kreski).
+  // Pierwsza próba może trafić w zły typ czujnika (DHT22/DHT11): czytajDht() wtedy przełącza typ.
+  czytajDht();
+  if (isnan(temperatura)) czytajDht();
+  if (!isnan(temperatura)) wagaPowietrza();
+  tOstatniaOpaska = millis();
 }
 
 void loop() {
@@ -325,4 +387,22 @@ void loop() {
 
   if (millis() - tPowietrze > 2000) { tPowietrze = millis(); wagaPowietrza(); }
   if (millis() - tRaport > 1000) { tRaport = millis(); raport(); }
+
+  // Diagnostyka: słowo RESTART + Enter w monitorze portu = ten sam restart co przy zawieszonym
+  // Bluetooth (sprawdzenie, że stacja wraca z zachowaną kalibracją). Całe słowo, a nie jedna
+  // litera, żeby przypadkowe bajty (np. sondowanie portu przez system) nie restartowały stacji.
+  static char polecenie[12];
+  static int dl = 0;
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c == '\n' || c == '\r') {
+      polecenie[dl] = 0;
+      if (strcmp(polecenie, "RESTART") == 0) restartStacji("polecenie RESTART z USB");
+      dl = 0;
+    } else if (dl < (int)sizeof(polecenie) - 1) {
+      polecenie[dl++] = c;
+    } else {
+      dl = 0;
+    }
+  }
 }
