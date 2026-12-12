@@ -31,7 +31,14 @@ const uint8_t WYLACZ = HIGH;
 
 // ------------------------------ CZASY -------------------------------
 const unsigned long CZAS_RUCHU_MS    = 4000;  // ile silnik kręci, żeby otworzyć/zamknąć okno: DOSTROIĆ
-const unsigned long PRZERWA_MS       = 300;   // przerwa przed zmianą kierunku
+const unsigned long PRZERWA_MS       = 5000;  // przerwa przed zmianą kierunku (wentylator ma wyhamować)
+const unsigned long DEMO_RUCH_MS     = 5000;  // demo (litera d): tyle kręci w każdą stronę
+
+// Wentylator z diodą kręci się tylko przy jednej polaryzacji. Wtedy oba kierunki
+// włączają TEN SAM przekaźnik, a zmiana kierunku to tylko zatrzymanie i ponowny start.
+// Jeśli wentylator kręci tylko na D3, wpisz PIN_ZAMKNIJ. Silnik bez diody: false.
+const bool    JEDEN_KIERUNEK  = true;
+const uint8_t PIN_DZIALAJACY  = PIN_ZAMKNIJ;  // D3
 const unsigned long PYTANIE_CO_MS    = 1000;  // jak często pytamy centralę
 const unsigned long BRAK_CENTRALI_MS = 10000; // po tylu ms ciszy: wszystko stop
 
@@ -51,11 +58,18 @@ int oknoPozycja = -1;   // gdzie okno jest po ostatnim pełnym ruchu, -1 = nie w
 bool grzanie = false;
 unsigned long ostatniaOdpowiedz = 0;
 bool reczny = !MA_WIFI; // true = polecenia z portu szeregowego, centrala ignorowana
+bool demo = false;      // true = automatycznie lewo / stop / prawo / stop ...
 
 // ===================================================================
 void ustawPrzekazniki(bool otworz, bool zamknij) {
   // Przy połączeniu ze schematu (NO do plusa, NC do minusa) nawet oba
   // włączone naraz nie robią zwarcia, ale i tak nigdy tego nie robimy.
+  if (JEDEN_KIERUNEK) {
+    uint8_t drugi = (PIN_DZIALAJACY == PIN_OTWORZ) ? PIN_ZAMKNIJ : PIN_OTWORZ;
+    digitalWrite(drugi, WYLACZ);
+    digitalWrite(PIN_DZIALAJACY, (otworz || zamknij) ? WLACZ : WYLACZ);
+    return;
+  }
   digitalWrite(PIN_OTWORZ,  otworz  ? WLACZ : WYLACZ);
   digitalWrite(PIN_ZAMKNIJ, zamknij ? WLACZ : WYLACZ);
 }
@@ -75,12 +89,16 @@ void obsluzSilnik() {
       ruch = oknoCel ? OTWIERA : ZAMYKA;
       ruchStart = millis();
       ustawPrzekazniki(ruch == OTWIERA, ruch == ZAMYKA);
-      Serial.println(ruch == OTWIERA ? "Silnik: PRAWO (D2)" : "Silnik: LEWO (D3)");
+      Serial.println(ruch == OTWIERA ? "Silnik: PRAWO" : "Silnik: LEWO");
     }
     return;
   }
 
   int celRuchu = (ruch == OTWIERA) ? 1 : 0;
+  if (demo && millis() - ruchStart >= DEMO_RUCH_MS) {
+    oknoCel = 1 - celRuchu;    // demo: zmiana kierunku (niżej stop, przerwa, start)
+    oknoPozycja = -1;
+  }
   if (oknoCel != celRuchu) {
     // Polecenie zmieniło się w trakcie ruchu (albo brak centrali): stop.
     zatrzymajSilnik();
@@ -145,9 +163,10 @@ void sprawdzCentrale() {
 // ===================================================================
 void pokazPomoc() {
   Serial.println(F("--- Sterowanie reczne ---"));
-  Serial.println(F(" p = silnik w PRAWO (D2), kreci az do s"));
-  Serial.println(F(" l = silnik w LEWO  (D3), kreci az do s"));
+  Serial.println(F(" p = silnik w PRAWO, kreci az do s"));
+  Serial.println(F(" l = silnik w LEWO,  kreci az do s"));
   Serial.println(F(" s = STOP silnika"));
+  Serial.println(F(" d = DEMO: lewo / stop / prawo / stop ... (inna litera konczy)"));
   Serial.println(F(" g = nagrzewnica WLACZ"));
   Serial.println(F(" n = nagrzewnica WYLACZ"));
 #if MA_WIFI
@@ -160,6 +179,7 @@ void pokazStan() {
   Serial.print(F("Tryb: ")); Serial.print(reczny ? F("RECZNY") : F("AUTO (centrala)"));
   Serial.print(F(" | silnik: "));
   Serial.print(ruch == OTWIERA ? F("PRAWO") : ruch == ZAMYKA ? F("LEWO") : F("stoi"));
+  if (demo) Serial.print(F(" (DEMO)"));
   Serial.print(F(" | nagrzewnica: ")); Serial.println(grzanie ? F("WL") : F("wyl"));
   // Faktyczny stan pinów (LOW = przekaźnik / wejście mostka WŁĄCZONE)
   Serial.print(F("Piny: D1=")); Serial.print(digitalRead(PIN_NAGRZEWNICA) ? F("HIGH") : F("LOW"));
@@ -175,7 +195,10 @@ void wejdzWRecznyTryb() {
 void obsluzPortSzeregowy() {
   while (Serial.available()) {
     char c = tolower(Serial.read());
+    if (demo && c != '?' && isalpha(c)) { demo = false; Serial.println(F("Demo: KONIEC")); }
     switch (c) {
+      case 'd': wejdzWRecznyTryb(); demo = true; oknoCel = 0; oknoPozycja = -1;
+                Serial.println(F("Demo: START")); break;
       case 'p': wejdzWRecznyTryb(); oknoCel = 1; oknoPozycja = -1; break;
       case 'l': wejdzWRecznyTryb(); oknoCel = 0; oknoPozycja = -1; break;
       case 's': wejdzWRecznyTryb(); oknoCel = -1; break;
