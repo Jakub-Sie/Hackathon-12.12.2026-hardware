@@ -5,6 +5,9 @@
 //      S,temp×10,wilgotnosc,gwar%×10,wagaPowietrze,wagaGwar,okno(0/1),powod
 //      O,id,waga,aktywnosc%,bezruch_s,kroki,kroki_na_min,dystans_cm
 //  - pokazuje wszystko na ekranie (odświeża tylko to, co się zmieniło)
+//  - SERWER (freeschool, scripts/most.mjs na laptopie): linie S/O idą na USB, z USB (albo UDP)
+//    wracają polecenia "K,<grzanie>,<okno>,<wentylator>,<przerwa>"; wykonawca ESP8266 pyta "E"
+//    (UDP) i dostaje te polecenia. Gdy serwer milczy > 15 s, UNO decyduje samo (jak centrala).
 //  Wgranie: pio run -e uno_r4_ekran -t upload
 //  Biblioteka ekranu: lib/MCUFRIEND_kbv (kopia z dopisaną obsługą UNO R4).
 // ===================================================================
@@ -33,6 +36,41 @@ struct Opaska {
 } opaski[MAKS_OPASEK];
 
 bool aktywna(unsigned long czas) { return czas && millis() - czas < TIMEOUT_MS; }
+
+// ----------------------------- SERWER ------------------------------
+const unsigned long SERWER_TIMEOUT_MS = 15000;   // tyle bez "K" z serwera = sterowanie lokalne
+const float TEMP_ZIMNO = 19.0;                   // lokalnie: grzanie poniżej (jak w centrali)
+const float GRZEJ_WYL  = 20.5;                   // lokalnie: grzanie wyłączone powyżej
+
+struct Polecenie {
+  int grzanie = 0, okno = 0, wentylator = 0, przerwa = 0;
+  unsigned long czas = 0;
+} serwer;
+bool grzanieLokalne = false;
+
+bool serwerAktywny() { return serwer.czas && millis() - serwer.czas < SERWER_TIMEOUT_MS; }
+
+// "K,<grzanie>,<okno>[,<wentylator>[,<przerwa>]]" z serwera (USB albo UDP z laptopa)
+bool przetworzPolecenie(const char *linia) {
+  Polecenie p;
+  if (sscanf(linia, "K,%d,%d,%d,%d", &p.grzanie, &p.okno, &p.wentylator, &p.przerwa) < 2) return false;
+  p.czas = millis();
+  serwer = p;
+  return true;
+}
+
+// Co ma robić wykonawca: polecenie serwera, a bez serwera – decyzja lokalna jak w centrali
+Polecenie biezacePolecenie() {
+  if (serwerAktywny()) return serwer;
+  Polecenie p;
+  bool jest = aktywna(stacja.czas) && stacja.temp10 != -999;
+  p.okno = jest ? stacja.okno : 0;
+  if (!jest || p.okno) grzanieLokalne = false;
+  else if (stacja.temp10 < TEMP_ZIMNO * 10) grzanieLokalne = true;
+  else if (stacja.temp10 > GRZEJ_WYL * 10) grzanieLokalne = false;
+  p.grzanie = grzanieLokalne;
+  return p;
+}
 
 // ----------------------------- ODBIÓR ------------------------------
 void przetworzLinie(char *linia) {
@@ -78,7 +116,27 @@ void odbierzPrzewod() {
   }
 }
 
+// Polecenia z serwera przez USB (scripts/most.mjs --serial)
+void odbierzUsb() {
+  static char buf[32];
+  static int len = 0;
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c == '\r') continue;
+    if (c == '\n') {
+      buf[len] = 0;
+      if (len > 0) przetworzPolecenie(buf);
+      len = 0;
+    } else if (len < (int)sizeof(buf) - 1) {
+      buf[len++] = c;
+    } else {
+      len = 0;
+    }
+  }
+}
+
 void odbierz() {
+  odbierzUsb();
   odbierzPrzewod();
   int n;
   while ((n = udp.parsePacket()) > 0) {
@@ -86,7 +144,17 @@ void odbierz() {
     int len = udp.read(buf, sizeof(buf) - 1);
     if (len <= 0) continue;
     buf[len] = 0;
-    Serial.println(buf);
+    if (buf[0] == 'E') {                 // wykonawca ESP8266 pyta, co robić
+      Polecenie p = biezacePolecenie();
+      char odp[24];
+      snprintf(odp, sizeof(odp), "K,%d,%d,%d,%d", p.grzanie, p.okno, p.wentylator, p.przerwa);
+      udp.beginPacket(udp.remoteIP(), udp.remotePort());
+      udp.print(odp);
+      udp.endPacket();
+      continue;
+    }
+    if (buf[0] == 'K') { przetworzPolecenie(buf); continue; }   // serwer przez UDP (most --udp)
+    Serial.println(buf);                 // linie S/O idą też na USB – czyta je most do serwera
     przetworzLinie(buf);
   }
 }
@@ -141,10 +209,20 @@ char pPowod[12] = "?";
 int pOpJest[MAKS_OPASEK] = {-1, -1}, pOpWaga[MAKS_OPASEK] = {999, 999};
 unsigned long pOpKroki[MAKS_OPASEK] = {~0UL, ~0UL};
 int pOpBez[MAKS_OPASEK] = {-1, -1}, pOpAkt[MAKS_OPASEK] = {-1, -1};
+int pSerwer = -1;
 
 void odswiez() {
   char s[40];
   bool jest = aktywna(stacja.czas);
+
+  bool srv = serwerAktywny();            // zielona kropka w nagłówku = polecenia z serwera
+  if (srv != pSerwer) {
+    pSerwer = srv;
+    tft.fillCircle(191, 13, 4, srv ? TFT_GREEN : TFT_DARKGREY);
+    pOkno = -1;                          // przerysuj linię okna (źródło decyzji się zmieniło)
+  }
+  int okno = srv ? serwer.okno : stacja.okno;
+  const char *powod = srv ? "serwer" : stacja.powod;
 
   if (jest != pStacja) {
     pStacja = jest;
@@ -162,9 +240,9 @@ void odswiez() {
     else snprintf(s, sizeof(s), "%3d.%d C  %2d%% ", pTemp / 10, abs(pTemp % 10), pWilg);
     tekst(130, Y_POW, s, TFT_WHITE);
   }
-  if (stacja.okno != pOkno || strcmp(stacja.powod, pPowod) != 0) {
-    pOkno = stacja.okno;
-    strncpy(pPowod, stacja.powod, sizeof(pPowod));
+  if (okno != pOkno || strcmp(powod, pPowod) != 0) {
+    pOkno = okno;
+    strncpy(pPowod, powod, sizeof(pPowod) - 1);
     snprintf(s, sizeof(s), "okno: %s (%s)          ", pOkno ? "OTWARTE" : "zamkniete", pPowod);
     s[26] = 0;
     tekst(0, Y_POW + 22, s, pOkno ? TFT_YELLOW : TFT_WHITE);
