@@ -31,6 +31,7 @@ const int MAKS_OPASEK = 2;
 
 // Liczniki diagnostyczne: ile przyszło, ile odrzucono, najdłuższa przerwa między pakietami.
 unsigned long pakiety = 0, odrzucone = 0, tOstatniPakiet = 0, najdluzszaPrzerwa = 0;
+uint16_t idOdczytane = 0, idUzyte = 0;   // sterownik ekranu: odczytany z nakładki i ten, którego używamy
 
 // ----------------------------- DANE --------------------------------
 struct Stacja {
@@ -270,7 +271,9 @@ void setup() {
   Serial1.begin(9600);                 // D0 (RX): ta sama prędkość co przewód stacji Nano
 #endif
   uint16_t id = tft.readID();
+  idOdczytane = id;
   if (id == 0xD3D3 || id == 0xFFFF || id == 0x0000) id = 0x9341;
+  idUzyte = id;
   tft.begin(id);
   tft.setRotation(1);
   rysujStale();
@@ -309,7 +312,9 @@ void loop() {
     if (tOstatniPakiet) Serial.print((millis() - tOstatniPakiet) / 1000); else Serial.print("-");
     Serial.print(" najdluzsza_przerwa_ms="); Serial.print(najdluzszaPrzerwa);
     Serial.print(" temp10="); Serial.print(stacja.temp10);
-    Serial.print(" stacja="); Serial.println(aktywna(stacja.czas) ? "jest" : "brak");
+    Serial.print(" stacja="); Serial.print(aktywna(stacja.czas) ? "jest" : "brak");
+    Serial.print(" ekran_id=0x"); Serial.print(idOdczytane, HEX);
+    Serial.print("->0x"); Serial.println(idUzyte, HEX);
   }
 #endif
 }
