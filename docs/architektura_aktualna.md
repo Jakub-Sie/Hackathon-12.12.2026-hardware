@@ -5,22 +5,26 @@
 > i w `api_dla_zespolu_web.md` (komunikacja z serwerem) **nie odpowiadają już stanowi sprzętu**.
 > Szczegóły testów, usterek i napotkanych błędów: `raport_testow_sprzetu.md`.
 
-## Komunikacja z serwerem: NIC się teraz nie komunikuje
+## Komunikacja z serwerem: przez USB UNO R4
 
-**Żadna płytka nie łączy się dziś z serwerem zespołu web.** W kodzie (`src/`) nie ma ani jednego
-zapytania HTTP. Endpointy `POST /api/pomiary` i `GET /api/zewnatrz` z `api_dla_zespolu_web.md`
-są tylko propozycją i **nie zostały zaimplementowane** po stronie sprzętu.
+Serwer (repo jp10b/hackathon-strona, folder `freeschool/`) ma endpointy dla tych płytek. UNO tworzy
+sieć bez internetu, więc łączy się z serwerem **kablem USB do laptopa** (tym samym, który je zasila):
 
-Dlaczego to nie działa „przy okazji”:
-- Sieć Wi-Fi `RownowagaKlasy` tworzy UNO R4 (tryb punktu dostępowego, adres `192.168.4.1`).
-  Ta sieć **nie ma internetu**, a laptop z serwerem nie jest w niej domyślnie.
-- Most ESP8266 wysyła pakiety UDP **tylko do UNO** (`192.168.4.1:4210`), nie do serwera.
+```
+stacja Nano ─UART─► most ESP8266 ─UDP─► UNO R4 (ekran) ─USB─► laptop: npm run most ─HTTP─► POST /api/pomiary
+wykonawca ESP8266 ─UDP „E”─► UNO R4 ─► „K,<grzanie>,<okno>,<wentylator>,<przerwa>” (polecenie z serwera)
+```
 
-Jeśli serwer ma dostawać dane, trzeba dopisać (nie zrobione):
-1. laptop z serwerem łączy się z siecią `RownowagaKlasy` (hasło w `include/config.h`),
-2. most ESP8266 wysyła każdą linię także na adres rozgłoszeniowy `192.168.4.255:4210`
-   (albo na IP laptopa), a serwer nasłuchuje UDP na porcie `4210` i parsuje linie z sekcji „Format danych”.
-   Druga droga: most wysyła `POST /api/pomiary` po HTTP (wtedy trzeba ustalić IP i port serwera).
+1. Wgrać ekran: `pio run -e uno_r4_ekran -t upload` (odbiera „K” z USB/UDP, odpowiada wykonawcy na „E”).
+2. Wykonawca jest na gałęzi `jakub`: `pio run -e esp8266 -t upload` (bez zmian, czyta dwa pierwsze pola K).
+3. Na laptopie z serwerem (`freeschool/`, macOS/Linux): `npm run most -- --list`, potem
+   `npm run most -- --serial <port UNO> --key <klucz urządzenia z panelu>`.
+   Przed wgrywaniem na UNO zatrzymać most (Ctrl+C): trzyma port USB.
+
+Zielona kropka obok „Rownowaga Klasy” = przychodzą polecenia z serwera; linia „okno” pokazuje wtedy
+powód „serwer”. Gdy serwer milczy > 15 s, UNO decyduje samo: okno jak stacja, nagrzewnica poniżej
+19 °C (wyłączona powyżej 20,5 °C, nigdy przy otwartym oknie).
+`GET /api/zewnatrz` i `POST /api/pomiary` (JSON) działają też zgodnie z `api_dla_zespolu_web.md`.
 
 ## Jak płyną dane (to działa)
 
@@ -64,8 +68,11 @@ Wgrywanie: `pio run -e <środowisko> -t upload --upload-port COMxx`.
 - Stacja czyta charakterystykę co sekundę (powiadomienia w ArduinoBLE-centrali były zawodne).
 
 ### Stacja → most → ekran (tekst, jedna linia = jeden komunikat, co 1 s)
-- Przewód: UART 38400 bodów, 8N1, linie zakończone `\r\n`.
-- Wi-Fi: każda linia to jeden pakiet UDP na `192.168.4.1:4210`.
+- Przewód: UART **9600** bodów, 8N1, linie zakończone `\r\n`. Na końcu linii suma kontrolna `*HH`
+  (XOR znaków przed `*`, szesnastkowo, jak w NMEA), np. `S,243,41,12,0,0,0,OK*78`.
+  Most sprawdza sumę i budowę linii (`include/linia.h`) i przekłamane linie odrzuca.
+- Wi-Fi: każda linia to jeden pakiet UDP na `192.168.4.1:4210`, **bez** sumy kontrolnej.
+- Stacja, most i ekran muszą mieć wgrany kod z tej samej wersji (prędkość przewodu 9600 w stacji i moście).
 
 ```
 S,<temp×10>,<wilgotność %>,<gwar % ×10>,<waga powietrza>,<waga gwaru>,<okno 0/1>,<powód>
@@ -86,8 +93,21 @@ Temperatura `-999` / wilgotność `-1` = brak odczytu czujnika.
 ## Stan testów
 - Działa: czujniki DHT11 i dźwięku na stacji, opaska (kroki, aktywność, bezruch),
   połączenie opaska → stacja (stabilne po poprawkach), most → ekran przez Wi-Fi.
-- W trakcie: ekran chwilami pokazuje „brak stac.” mimo działającego mostu (diagnostyka `[diag]`
-  w logu ekranu na Serial 115200).
+- W trakcie: ekran chwilami pokazuje „brak stac.” mimo działającego mostu. Poprawki z gałęzi
+  `poprawki-komunikacji` (do sprawdzenia na sprzęcie): most bez usypiania radia, 9600 bodów z sumą
+  kontrolną, ponowne łączenie Wi-Fi po 15 s, ekran czeka 15 s i pokazuje wiek danych.
+
+## Diagnostyka most → ekran
+- **Most** (Serial 115200, co 5 s): `[Wi-Fi OK -60 dBm | z przewodu: dobre N, odrzucone N | UDP: wyslane N, bledy N, bez Wi-Fi N]`.
+  Dioda na NodeMCU: świeci ciągle = brak Wi-Fi, miga = wysyła linie, zgaszona = nic nie przychodzi przewodem.
+- **Ekran** (Serial 115200, co 3 s): `[diag] pakiety=N odrzucone=N ostatni_s_temu=N najdluzsza_przerwa_ms=N ...`.
+  W nagłówku TFT: `stacja OK` (dane < 3 s), żółte `dane 7s` (starsze, ale jeszcze ważne), czerwone `brak 20s`.
+- Gdzie giną dane: rośnie „dobre” w moście, a nie rośnie „pakiety” w ekranie = Wi-Fi/UDP;
+  nie rośnie „dobre” = przewód TX (D1) → D5 albo brak wspólnego GND.
+- Test samego ekranu bez mostu: laptop w sieci `RownowagaKlasy`, potem
+  `echo "S,240,40,10,0,0,0,test" | nc -u -w1 192.168.4.1 4210`; ekran powinien pokazać 24,0 °C.
+- Na starcie ekran wypisuje wersję firmware modułu Wi-Fi; starszą niż najnowsza zaktualizować
+  (Arduino IDE → Narzędzia → Firmware Updater). Kanał sieci: `WIFI_KANAL` w `include/config.h`.
 - Nie działa: listwa LED WS2812 (nie świeci na żadnej płytce, prawdopodobnie uszkodzona),
   ESP32-S3 nr 1 (nie odpowiada), ESP32-S3 nr 2 (odlutowane USB).
 

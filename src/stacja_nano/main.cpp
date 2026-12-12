@@ -3,7 +3,7 @@
 //  - POWIETRZE: DHT11/DHT22 (+ opcjonalnie gaz, deszcz)
 //  - GWAR: czujnik dźwięku LM393 (wyjście cyfrowe) + listwa 8×WS2812
 //  - RUCH: opaski Nano 33 BLE odbierane przez Bluetooth (do 2 sztuk)
-//  Co sekundę wysyła linie S,... i O,... przewodem (Serial1, pin TX) do UNO R4 z ekranem.
+//  Co sekundę wysyła linie S,... i O,... przewodem (Serial1, pin TX, 9600, z sumą "*HH") do mostu ESP8266.
 //  Nano 33 BLE: wszystkie piny 3,3 V, NIE są odporne na 5 V!
 //  Wgranie: pio run -e nano33ble_stacja -t upload
 // ===================================================================
@@ -12,11 +12,12 @@
 #include <DHT.h>
 #include <Adafruit_NeoPixel.h>
 #include "opaska_ble.h"
+#include "linia.h"
 
 // ----------------------------- PINY --------------------------------
 #define PIN_DHT        2    // SIG czujnika temperatury i wilgotności (zasilanie 3V3)
 #define PIN_DZWIEK     3    // OUT czujnika dźwięku LM393 (zasilanie 3V3)
-#define PIN_LED        6    // DIN listwy 8×WS2812
+#define PIN_LISTWA     6    // DIN listwy 8×WS2812 (nie PIN_LED: ta nazwa to dioda L płytki)
 // Opcjonalne: -1 = nie podłączone.
 #define PIN_GAZ        -1   // np. A0. Czujnik gazu daje do 5 V: DZIELNIK 220 Ω + 330 Ω!
 #define PIN_DESZCZ     -1   // np. A1. Czujnik deszczu zasilany z 3V3
@@ -35,7 +36,7 @@ const int   JASNOSC_LED = 40;
 // ---------------------------- OBIEKTY ------------------------------
 DHT dht22(PIN_DHT, DHT22), dht11(PIN_DHT, DHT11);
 DHT *dht = &dht22;
-Adafruit_NeoPixel listwa(8, PIN_LED, NEO_GRB + NEO_KHZ800);
+Adafruit_NeoPixel listwa(8, PIN_LISTWA, NEO_GRB + NEO_KHZ800);
 
 // ----------------------------- STAN --------------------------------
 float temperatura = NAN, wilgotnosc = NAN;
@@ -258,8 +259,15 @@ void obsluzBluetooth() {
 // ===================================================================
 //  Wysyłka do UNO R4 (ekran) przewodem + log na USB
 // ===================================================================
+// Na przewód idzie linia z sumą kontrolną "*HH" (include/linia.h): most odrzuci przekłamane.
+const long PREDKOSC_PRZEWODU = 9600;   // ta sama w moście ESP8266; wolniej = mniej przekłamań
+
 void wyslij(const char *linia) {
-  Serial1.println(linia);
+  char zSuma[128];
+  strncpy(zSuma, linia, sizeof(zSuma) - 4);
+  zSuma[sizeof(zSuma) - 4] = 0;
+  dopiszSume(zSuma, sizeof(zSuma));
+  Serial1.println(zSuma);
   Serial.println(linia);
 }
 
@@ -291,7 +299,7 @@ void raport() {
 // ===================================================================
 void setup() {
   Serial.begin(115200);                // USB: log (nie czekamy na komputer)
-  Serial1.begin(38400);                // TX (D1): do mostu ESP8266 (D5) albo UNO R4 (D0)
+  Serial1.begin(PREDKOSC_PRZEWODU);    // TX (D1): do mostu ESP8266 (D5)
   pinMode(PIN_DZWIEK, INPUT);
   pinMode(LED_BUILTIN, OUTPUT);
   analogReadResolution(12);
