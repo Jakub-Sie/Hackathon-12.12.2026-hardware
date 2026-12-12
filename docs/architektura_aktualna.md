@@ -3,6 +3,7 @@
 > Ten plik opisuje to, co **naprawdę działa i jest wgrane** na płytkach.
 > Starsze plany w `system_rownowagi.md` (centrala z czujnikami na UNO R4, opaska na ESP32-S3)
 > i w `api_dla_zespolu_web.md` (komunikacja z serwerem) **nie odpowiadają już stanowi sprzętu**.
+> Szczegóły testów, usterek i napotkanych błędów: `raport_testow_sprzetu.md`.
 
 ## Komunikacja z serwerem: NIC się teraz nie komunikuje
 
